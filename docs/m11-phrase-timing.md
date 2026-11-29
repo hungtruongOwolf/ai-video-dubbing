@@ -71,3 +71,40 @@ That is the emotion of the voice, not its timing (see M10, references chosen by 
   with the source, so the dub's pauses fall where the actor's do by meaning, not by share of
   speech.
 - **A wider shift for long lines** (0.15 now). Untested.
+
+## Correction (2026-11-30): the stretch made voices robotic
+
+On the 38-minute drama the dub sounded robotic and noisy ("like a radio"). Scored with DNSMOS
+P.835 (Microsoft; SIG speech distortion, BAK background noise, OVRL overall, 1-5), the 151
+lines warped by this milestone scored OVRL 2.52 against 2.76 for untouched takes, and every
+dub line scored below the reference clip it was cloned from (2.68 against 3.09; the noise did
+not come from the references: correlation 0.07).
+
+A controlled test on 80 untouched lines, the same lines before and after a stretch:
+
+| Stretch | OVRL change | Lines worse by > 0.1 |
+|---|---:|---:|
+| rubberband, pitchq=quality, transients=smooth (as used), 0.87x | -0.40 | 78% |
+| same, 1.15x | -0.56 | 88% |
+| same, 0.95x | -0.27 | 70% |
+| rubberband, transients=crisp, formant preserved, 0.87x | -0.10 | 42% |
+| atempo (WSOLA), 0.87x | +0.15 | 9% |
+| atempo (WSOLA), 1.15x | +0.05 | 18% |
+
+The voice is now stretched with atempo (`timing.stretch_engine`), and an exact engine is never
+asked to read slower than 0.8x the average rate (`timing.min_rate`; short lines planned 1.6x
+longer had been read at down to 0.55x). The drama again, same translations:
+
+| | Before | After |
+|---|---:|---:|
+| DNSMOS OVRL, all 484 voiced lines | 2.68 | 2.83 |
+| ... the 151 lines that were phrase-warped | 2.52 | 2.97 (85% better by > 0.1) |
+| ... OmniVoice lines longer than 2.5 s | | 3.10 (their references: 3.09) |
+| Lines read slower than 0.7x / 0.8x the average rate | 24 / 55 | 0 / 32 |
+
+The 32 lines still under 0.8x (0.73 at the lowest) come out longer than asked: the voice's own
+silence is added to the request. VieNeu and OmniVoice score the same at the same line length
+(VieNeu's lower mean comes from voicing the short lines, which DNSMOS scores lower for both).
+Statements ending in a level or falling tone rise by more than 1.5 semitones at their end in
+13% of the lines, with either engine and either reference, before and after: not the stretch
+and not the references.
