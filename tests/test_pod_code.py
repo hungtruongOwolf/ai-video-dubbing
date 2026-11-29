@@ -56,6 +56,29 @@ def test_an_empty_404_from_the_proxy_is_tried_again(monkeypatch):
         remote.Dubd("http://x", "t")._json("POST", "/x", {})
 
 
+def test_a_lost_connection_is_tried_again_on_reads_only(monkeypatch):
+    import urllib.error
+
+    def lost(*a, **k):
+        raise urllib.error.URLError("[Errno 11001] getaddrinfo failed")
+
+    answers = [lost, lost, lambda *a, **k: (200, b'{"status": "running"}')]
+    monkeypatch.setattr(remote, "_request", lambda *a, **k: answers.pop(0)(*a, **k))
+    monkeypatch.setattr(remote.time, "sleep", lambda s: None)
+    assert remote.Dubd("http://x", "t").job("j", wait=20) == {"status": "running"}
+    # a POST may have reached dubd before the connection broke: not sent twice
+    answers[:] = [lost, lambda *a, **k: (200, b'{"job_id": "j"}')]
+    with pytest.raises(urllib.error.URLError):
+        remote.Dubd("http://x", "t")._json("POST", "/jobs", {})
+    # a read gives up after about 10 minutes without the pod
+    slept = []
+    monkeypatch.setattr(remote.time, "sleep", slept.append)
+    monkeypatch.setattr(remote, "_request", lost)
+    with pytest.raises(urllib.error.URLError):
+        remote.Dubd("http://x", "t").job("j", wait=20)
+    assert 540 <= sum(slept) <= 660
+
+
 def test_runpod_out_of_stock_messages_try_the_next_gpu():
     from dub import remote
 

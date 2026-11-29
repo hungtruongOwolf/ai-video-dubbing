@@ -187,6 +187,11 @@ class Runpod:
 
 
 PROXY_RETRY_S = (2, 4, 8, 16, 30, None)  # waits between tries; None: the last try
+# A read (GET) that cannot reach the pod at all is tried again for about 10 minutes: the job
+# runs on the pod whatever the laptop does, and a 38-minute dub lost its laptop side to a
+# few seconds without DNS ("getaddrinfo failed") while the pod went on and finished it.
+NET_RETRY_S = (2, 5, 10, 20, 30, 60, 60, 60, 60, 60, 60, 60, 60, None)
+_NET_ERRORS = (urllib.error.URLError, TimeoutError, ConnectionError, OSError)
 
 
 class Dubd:
@@ -214,10 +219,22 @@ class Dubd:
         if body is not None:
             headers["Content-Type"] = "application/json"
             data = json.dumps(body).encode("utf-8")
+        # only reads are tried again on a lost connection: a POST may have reached dubd
+        net = iter(NET_RETRY_S if method == "GET" else (None,))
         for wait in PROXY_RETRY_S:
-            code, raw = _request(
-                method, f"{self.url}{path}", headers=headers, data=data, timeout=timeout
-            )
+            while True:
+                try:
+                    code, raw = _request(
+                        method, f"{self.url}{path}", headers=headers, data=data, timeout=timeout
+                    )
+                    break
+                except urllib.error.HTTPError:
+                    raise
+                except _NET_ERRORS:
+                    pause = next(net, None)
+                    if pause is None:
+                        raise
+                    time.sleep(pause)
             # dubd answers every request with JSON; an empty 404 is the Runpod proxy, which
             # has no route to the container for a few seconds after a restart (a job submitted
             # just after `dub up` updated the code failed so): the request never reached dubd
