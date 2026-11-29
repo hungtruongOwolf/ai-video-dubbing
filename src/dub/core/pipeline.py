@@ -1154,9 +1154,18 @@ async def run_job(
                     full line may fit after all ("Không hứng" for "Không hứng thú"); (2) every
                     take failed the QA gate: another wording may be heard right; (3) the line
                     fills under FILL_MIN of its slot: the mouth goes on moving with no voice
-                    (10.25-11.14 s of the cartoon), a fuller wording may fill it."""
+                    (10.25-11.14 s of the cartoon), a fuller wording may fill it; (4) M14: an
+                    engine with duration control voiced the short one on a prediction, and at
+                    the pace it measured the full one fits the line's room ("Hôm nay thiếu gia
+                    chưa bú no" ended 230 ms before its slot did: "còn chưa" fits)."""
                     cands: list[tuple[str, str]] = []
-                    if not best[1].exact and variant == "short":
+                    if variant == "short" and (not best[1].exact or (
+                        t.variant_room and _fits_at_pace(
+                            best[2].dur_ms, count_units(text, tgt_lp.speech_unit),
+                            count_units(tr_u.target, tgt_lp.speech_unit),
+                            rooms.get(u.id, u.slot_ms), t.rate_p95,
+                        )
+                    )):  # fmt: skip
                         cands.append(("target", tr_u.target))
                     fill = (fit.end_ms - fit.start_ms) / max(1, u.slot_ms)
                     if fill < FILL_MIN and variant in ("short", "target"):
@@ -1193,8 +1202,9 @@ async def run_job(
                         farther = _farther(alt_fit.end_ms - alt_fit.start_ms,
                                            fit.end_ms - fit.start_ms, u.slot_ms)  # fmt: skip
                         # ...except the full wording of a line voiced from its short one: it
-                        # keeps the meaning, and runs into the pauses only as far as its room
-                        restores = variant == "short" and name == "target" and t.variant_room
+                        # keeps the meaning, and may run into the pauses as far as its room
+                        # ("Làm vú nuôi có vất vả không?" ran 1 s past a 840 ms slot: overflow)
+                        restores = _restores(variant, name, alt_fit.flags, t.variant_room)
                         if best[0] is not None and best[0].passed and farther and not restores:
                             overruns = True
                         if not overruns and _prefer_take(alt_best[0], alt_fit.rate, best[0],
@@ -1703,6 +1713,23 @@ def _apply_short_verdicts(
         found[v.unit_id] = {"was": tr.short, "problem": v.problem, "now": fixed}
         translations[v.unit_id] = tr.model_copy(update={"short": fixed or tr.target})
     return found
+
+
+def _fits_at_pace(
+    short_ms: int, short_units: int, target_units: int, room_ms: int, max_rate: float
+) -> bool:
+    """Would the full wording fit the line's room, spoken at the pace its short wording was
+    measured at (at most `max_rate` faster)? A prediction at the average rate can be far off:
+    the drama's "Hôm nay thiếu gia chưa bú no." was planned 2234 ms and spoke in 1580."""
+    if target_units <= short_units:
+        return False
+    return short_ms * target_units / max(1, short_units) <= room_ms * max_rate
+
+
+def _restores(variant: str, name: str, flags: list[str], variant_room: bool) -> bool:
+    """Does a full wording, measured after its line's short one, restore the meaning within
+    the line's room? Then it may end farther from the slot's length than the short one."""
+    return variant_room and variant == "short" and name == "target" and "overflow" not in flags
 
 
 def _rooms(units: list[Unit], t, media_end_ms: int) -> dict[str, int]:

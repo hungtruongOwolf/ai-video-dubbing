@@ -142,3 +142,22 @@ def test_a_rejected_short_is_corrected_or_gives_way_to_the_target():
     assert trs["c"].short == trs["c"].target  # the correction was as long as the target
     assert trs["d"].short == trs["d"].target  # the correction broke the forms of address
     assert trs["e"].short == "Bao nhiêu ạ?"
+
+
+def test_the_full_wording_is_tried_at_the_pace_its_short_one_was_measured():
+    from dub.core.pipeline import _fits_at_pace
+
+    # "Hôm nay thiếu gia chưa bú no." (7 syllables) spoke in 1580 ms; room 2010 ms
+    assert _fits_at_pace(1580, 7, 8, 2010, 1.10)
+    assert not _fits_at_pace(1580, 7, 12, 2010, 1.10)  # 2709 ms at that pace
+    assert not _fits_at_pace(1580, 7, 7, 5000, 1.10)  # not fuller: nothing to try
+
+
+def test_a_full_wording_restores_the_meaning_only_within_the_room():
+    from dub.core.pipeline import _restores
+
+    assert _restores("short", "target", [], True)
+    # "Làm vú nuôi có vất vả không?" overflowed its 840 ms slot by a second
+    assert not _restores("short", "target", ["overflow"], True)
+    assert not _restores("target", "long", [], True)  # filling a slot is not restoring
+    assert not _restores("short", "target", [], False)
