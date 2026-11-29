@@ -2,7 +2,8 @@
 
 The timing ladder (quality first; changing speed is the last resort):
   1. Pick the translation variant {short, target, long} whose PREDICTED length fits the
-     slot (costs no GPU).
+     slot, or the line's room (the slot and its share of the pauses around it, M14): the
+     full wording before the short one (costs no GPU).
   2. Borrow silence on both sides, following the "bounded ripple" rule.
   3. Engines with duration control ("exact") are squeezed only within safe_ratio
      [0.92, 1.08].
@@ -102,35 +103,66 @@ def pick_variant(
     predict: Callable[[str], int],
     window: float,
     max_rate: float = 1.10,
+    room_ms: int | None = None,
 ) -> tuple[str, str, int]:
     """Return (variant name, text, predicted length in ms).
 
     The target wording first: it fits when it can be spoken at most `max_rate` times faster
-    than predicted (the timing allows that much). The long wording only when the target would
-    leave a quarter of the slot silent (long wordings padded terse lines: 26 of the drama's 96);
-    the short one only when the target does not fit, and not when it is much shorter than the
-    target while the target nearly fits (it dropped the sums and names; M10 review)."""
+    than predicted (the timing allows that much), in the slot or, when `room_ms` is given, in
+    the line's room: a short wording drops words, and on the drama it dropped meaning where a
+    pause after the line had time for the full one ("Anh ta chỉ nói một câu" for "Anh ta bảo
+    chỉ nói một câu thôi", 730 ms of silence after it; M14). The long wording only when the
+    target would leave a quarter of the slot silent (long wordings padded terse lines: 26 of
+    the drama's 96); the short one only when the target does not fit, and not when it is much
+    shorter than the target while the target nearly fits (it dropped the sums and names; M10
+    review)."""
     candidates = (("target", tr.target), ("short", tr.short), ("long", tr.long))
     opts = {n: (t, predict(t)) for n, t in candidates if t and t.strip()}
     if not opts:
         raise ValueError(f"Empty translation for {tr.unit_id}")
     slot = max(slot_ms, 1)
+    room = max(slot, room_ms or 0)
     tol = max(window, max_rate - 1.0)
     if "target" in opts:
         t_text, t_pred = opts["target"]
-        if t_pred <= slot * (1 + tol):
+        if t_pred <= room * (1 + tol):  # room >= slot
             lng = opts.get("long")
             if (t_pred < slot * FILL_MIN and lng and lng[0] != t_text
                     and lng[1] <= slot * (1 + window)):  # fmt: skip
                 return "long", lng[0], lng[1]
             return "target", t_text, t_pred
         sh = opts.get("short")
-        if sh and sh[1] <= slot * (1 + tol):
-            if sh[1] >= SHORT_MIN * t_pred or t_pred > slot * NEAR_FIT:
+        if sh and sh[1] <= room * (1 + tol):
+            if sh[1] >= SHORT_MIN * t_pred or t_pred > room * NEAR_FIT:
                 return "short", sh[0], sh[1]
             return "target", t_text, t_pred  # nearly fits: sped up, rewritten or measured
     name = min(opts, key=lambda n: opts[n][1])  # everything is too long: take the shortest
     return name, opts[name][0], opts[name][1]
+
+
+def room_ms(
+    slot_ms: int,
+    gap_before_ms: int,
+    gap_after_ms: int,
+    t: TimingCfg,
+    *,
+    edge_before: bool = False,
+    edge_after: bool = False,
+) -> int:
+    """The longest a line can run before its placement crowds a neighbour (M14): its slot,
+    plus its own half of the pause on each side within the early-start and late-end limits.
+    That half is lent whatever the neighbour needs (fit_unit), so the room never promises more
+    than the placement gives, and it is known before anything is translated or voiced. An
+    edge (the start or the end of the media) lends all of its gap."""
+    k = 0.5 if t.strict else 1.0
+    gb, ga = max(0, gap_before_ms), max(0, gap_after_ms)
+    before = min(t.early_start_ms * k, gb if edge_before else _share(gb, t))
+    after = (
+        min(t.late_end_ms * k, ga)
+        if edge_after
+        else min(t.late_end_ms * k, _share(ga, t), max(0.0, ga - t.tail_guard_ms))
+    )
+    return round(slot_ms + before + after)
 
 
 def exact_target_ms(slot_ms: int, natural_ms: int, safe: tuple[float, float]) -> int:

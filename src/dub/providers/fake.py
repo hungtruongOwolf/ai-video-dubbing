@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 
 import numpy as np
 
@@ -34,6 +35,9 @@ from dub.contracts.v1 import (
     RewriteReq,
     RewriteRes,
     SeparateReq,
+    ShortCheck,
+    ShortCheckReq,
+    ShortVerdict,
     SpeakersReq,
     SpeakerVoice,
     Stems,
@@ -237,6 +241,19 @@ class FakeMT(_Base):
     def op_mt_rewrite(self, req: RewriteReq, ctx: RunCtx) -> RewriteRes:
         ratio = req.target_units / max(req.current_units, 1)
         return RewriteRes(text=_cut_words(req.text, min(1.0, ratio)))
+
+    def op_mt_check_short(self, req: ShortCheckReq, ctx: RunCtx) -> ShortCheck:
+        """A short that drops a number of its target loses meaning, and nothing shorter keeps
+        it (the line is voiced from the target)."""
+        out = []
+        for it in req.items:
+            lost = [d for d in re.findall(r"\d+", it.target) if d not in it.short]
+            out.append(
+                ShortVerdict(unit_id=it.unit_id, ok=False, problem=f"drops {' '.join(lost)}",
+                             short=None)
+                if lost else ShortVerdict(unit_id=it.unit_id, ok=True)
+            )  # fmt: skip
+        return ShortCheck(items=out)
 
     def op_text_speakers(self, req: SpeakersReq, ctx: RunCtx) -> Attribution:
         """One character per diarizer voice: the voices' turns come back unchanged."""

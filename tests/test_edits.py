@@ -298,7 +298,7 @@ def test_original_keeps_the_source_vocals_of_a_line(demo, tmp_path):
     p = after[uid]
     assert p["variant"] == "original" and p["flags"] == ["original"] and p["rate"] == 1.0
     assert p["start_ms"] == target["unit"]["start_ms"]
-    assert p["text"] == target["placement"]["text"]  # the subtitle keeps the translation
+    assert p["text"] == target["translation"]["target"]  # the subtitle keeps the translation
     clip, sr = read_wav(ws.cas.path(p["audio_key"]))
     assert sr == 48000 and abs(len(clip) / sr * 1000 - (p["end_ms"] - p["start_ms"])) <= 2
     assert np.abs(clip).max() > 0  # the original voice, not silence

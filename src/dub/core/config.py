@@ -175,6 +175,9 @@ class TimingCfg(Cfg):
     min_pause_ms: int = 120  # minimum pause kept between two lines
     tail_guard_ms: int = 150  # space kept before the next line
     strict: bool = False  # tightly synced content: halve the borrowing limits
+    # M14: a wording fits when it fits the line's room (the slot and its share of the pauses
+    # around it): the full wording before the short one
+    variant_room: bool = True
     # M11: a take pauses where its actor pauses (dub.ops.phrases): pieces of the take cut at
     # its silences, each sped up or slowed down within phrase_rate
     phrase_align: bool = True
@@ -229,6 +232,12 @@ class ThroughputCfg(Cfg):
 class TranslateCfg(Cfg):
     window_units: int = 12  # units per LLM call
     context_units: int = 3  # neighbouring units sent along as context
+    # M14: tell the translator how long each line may run with the pauses around it
+    room_hint: bool = True
+    # M14 (final profile): an LLM checks every short wording against the full one; a short
+    # that loses or changes the meaning is corrected, or dropped when nothing shorter keeps it
+    check_short: bool = True
+    check_short_items: int = 60  # lines per call
 
 
 class RouteRule(Cfg):

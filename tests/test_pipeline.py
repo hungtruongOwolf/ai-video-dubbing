@@ -129,6 +129,8 @@ def test_final_profile_runs_the_qa_gate_take_by_take(demo, tmp_path):
     assert all(u["qa"] and u["qa"]["passed"] for u in units)
     m = json.loads((job / "metrics.json").read_text(encoding="utf-8"))
     assert m["qa_passed"] == 1.0 and m["speakers"] >= 1 and "ref_sim" in m
+    # M14: every short wording checked for lost meaning (the fake checker keeps them all)
+    assert m["short_checked"] >= 1 and m["short_flagged"] == 0 and sum(m["variants"].values())
 
 
 def test_confirm_cast_stops_before_translation_then_corrections_apply(demo, tmp_path, capsys):

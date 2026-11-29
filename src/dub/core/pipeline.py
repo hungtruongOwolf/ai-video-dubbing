@@ -64,6 +64,9 @@ from dub.contracts.v1 import (
     Segmentation,
     SegmentReq,
     SeparateReq,
+    ShortCheck,
+    ShortCheckReq,
+    ShortItem,
     SpeakersReq,
     SpeakerVoice,
     SpeechRegions,
@@ -127,6 +130,7 @@ from dub.ops.timing import (
     fit_unit,
     pick_variant,
     predict_ms,
+    room_ms,
 )
 from dub.store import Workspace
 
@@ -701,10 +705,15 @@ async def run_job(
         return predict_ms(text, tgt_lp.speech_unit, tgt_lp.units_per_s,
                           tgt_lp.short_boost, tgt_lp.short_units)  # fmt: skip
 
+    # M14: how long each line may run, with its share of the pauses around it (the
+    # neighbours dub_unit places it between)
+    rooms = _rooms(voiced, t, media.duration_ms)
+
     def choose(u: Unit, tr: Translation) -> tuple[str, str, int]:
         if u.id in ue.text:
             return ("edit", ue.text[u.id], predict(ue.text[u.id]))
-        return pick_variant(tr, u.slot_ms, predict, t.variant_window, t.rate_p95)
+        return pick_variant(tr, u.slot_ms, predict, t.variant_window, t.rate_p95,
+                            rooms.get(u.id) if t.variant_room else None)  # fmt: skip
 
     def unit_facts(u: Unit) -> dict[str, Any]:
         return {"unit.slot_ms": u.slot_ms, "unit.words": u.n_words, "unit.asr_conf": u.asr_conf}
@@ -808,6 +817,7 @@ async def run_job(
             units_per_s=tgt_lp.units_per_s,
             feedback={u.id: feedback[u.id] for u in win if feedback and u.id in feedback},
             wordless=[u.id for u in win if u.id in cries_set],
+            room_ms={u.id: rooms[u.id] for u in win if u.id in rooms} if tcfg.room_hint else {},
         )
         batch: TranslationBatch = await cx.call("mt.translate", req, subject=f"w{k:04d}")
         for tr in batch.items:
@@ -868,6 +878,66 @@ async def run_job(
     for u in units:  # never crash on a window the LLM answered partially: flag it instead
         if u.id in untranslated:
             translations[u.id] = Translation(unit_id=u.id, short=u.text, target=u.text, long=u.text)
+
+    async def check_shorts() -> tuple[dict[str, dict[str, Any]], int]:
+        """M14: every short wording checked against its full translation by the LLM. The
+        drama's shorts had dropped who said it ("Anh ta bảo chỉ nói một câu thôi" -> "Anh ta
+        chỉ nói một câu"), "still" ("còn chưa" -> "chưa") and made a sum misheard ("một năm
+        mười hai lạng" -> "năm mười hai lạng", heard as 52). A short that loses meaning takes
+        the LLM's corrected one (shorter than the target, forms of address kept), else the
+        target: the timing then speeds it up, rewrites it or lets it run into the pauses."""
+        unit = tgt_lp.speech_unit
+        todo = [
+            u for u in voiced
+            if u.id in translations and u.id not in untranslated and u.id not in ue.text
+            and u.id not in ue.original and translations[u.id].short.strip()
+            and translations[u.id].short.strip() != translations[u.id].target.strip()
+        ]  # fmt: skip
+        items = [
+            ShortItem(
+                unit_id=u.id, speaker=u.speaker, start_ms=u.start_ms, source_text=u.text,
+                target=translations[u.id].target, short=translations[u.id].short,
+                target_units=count_units(translations[u.id].target, unit),
+                short_units=count_units(translations[u.id].short, unit),
+            )
+            for u in todo
+        ]  # fmt: skip
+        n = max(1, tcfg.check_short_items)
+        chunks = [items[i : i + n] for i in range(0, len(items), n)]
+        try:
+            results: list[ShortCheck] = await asyncio.gather(*(
+                cx.call("mt.check_short", ShortCheckReq(
+                    src_lang=src_lang, tgt_lang=spec.tgt_lang, speech_unit=unit,
+                    summary=sheet.summary, items=chunk,
+                ), subject=f"s{k:04d}")
+                for k, chunk in enumerate(chunks)
+            ))  # fmt: skip
+        except (RoutingError, ProviderError) as e:
+            log(f"      short wordings not checked: {e}")
+            return {}, 0
+        by_id = {u.id: u for u in todo}
+
+        def breaks_address(uid: str, text: str) -> bool:
+            tr = translations[uid]
+            return bool(address_ops.check_line(by_id[uid], text, tr, sheet.cast,
+                                               spec.tgt_lang, generic))  # fmt: skip
+
+        verdicts = [v for res in results for v in res.items if v.unit_id in by_id]
+        found = _apply_short_verdicts(
+            translations, verdicts, lambda s: count_units(s, unit), breaks_address
+        )
+        return found, len(items)
+
+    short_checks: dict[str, dict[str, Any]] = {}
+    n_short_checked = 0
+    if profile.llm_rewrite and tcfg.check_short and not spec.subs_only:
+        short_checks, n_short_checked = await check_shorts()
+        if short_checks:
+            n_fixed = sum(1 for c in short_checks.values() if c["now"])
+            log(
+                f"      short wordings: {len(short_checks)} of {n_short_checked} lose meaning "
+                f"({n_fixed} corrected, {len(short_checks) - n_fixed} voiced from the full one)"
+            )
     translations = {uid: ue.apply_to_translation(tr) for uid, tr in translations.items()}
 
     choices = {u.id: choose(u, translations[u.id]) for u in voiced}
@@ -1122,7 +1192,10 @@ async def run_job(
                         # lost to "Sữa?" 70 ms short of it
                         farther = _farther(alt_fit.end_ms - alt_fit.start_ms,
                                            fit.end_ms - fit.start_ms, u.slot_ms)  # fmt: skip
-                        if best[0] is not None and best[0].passed and farther:
+                        # ...except the full wording of a line voiced from its short one: it
+                        # keeps the meaning, and runs into the pauses only as far as its room
+                        restores = variant == "short" and name == "target" and t.variant_room
+                        if best[0] is not None and best[0].passed and farther and not restores:
                             overruns = True
                         if not overruns and _prefer_take(alt_best[0], alt_fit.rate, best[0],
                                                          fit.rate, t.rate_p95, fuller):  # fmt: skip
@@ -1435,6 +1508,11 @@ async def run_job(
         if gains:
             metrics["audition_sim_gain"] = round(sum(gains) / len(gains), 4)
     metrics["address_flagged"] = len(addr)
+    metrics["variants"] = dict(Counter(p.variant for p in placements))
+    if n_short_checked:
+        metrics["short_checked"] = n_short_checked
+        metrics["short_flagged"] = len(short_checks)
+        metrics["short_corrected"] = sum(1 for c in short_checks.values() if c["now"])
     result = JobResult(
         job_id=job_id,
         job_dir=job_dir,
@@ -1474,6 +1552,7 @@ async def run_job(
         _unsure_units(units, speaker_stats.get("unsure_spans", [])),
         wordings,
         {uid: r.unit_id or r.audio_key for uid, r in line_refs.items()},
+        short_checks,
     )
     log(f"      {summary}")
     # the voice references used (clip key, transcript): review, experiments, re-voicing
@@ -1597,6 +1676,44 @@ NO_REWRITE_UNITS = 3  # lines this short are never shortened by the LLM (M8)
 REF_TEXT_OK = 0.15  # a clip heard within this CER of its line's text is clean
 VARIANT_ORDER = {"short": 0, "target": 1, "long": 2}  # the translator's wordings, by length
 SYNC_TOL_MS = 150  # lip sync off by less than this goes unseen (the usual 100-200 ms)
+
+
+def _apply_short_verdicts(
+    translations: dict[str, Translation],
+    verdicts: list,
+    units_of: Callable[[str], int],
+    breaks_address: Callable[[str, str], bool],
+) -> dict[str, dict[str, Any]]:
+    """Replace each short wording the meaning check rejected (in place): by the checker's
+    corrected one when it is shorter than the target, new, and keeps the forms of address,
+    else by the target itself (nothing shorter keeps the meaning). Returns, per line, the
+    short it was, the problem and the short it is now (None: the target)."""
+    found: dict[str, dict[str, Any]] = {}
+    for v in verdicts:
+        tr = translations.get(v.unit_id)
+        if v.ok or tr is None:
+            continue
+        fixed = (v.short or "").strip() or None
+        if fixed and (
+            units_of(fixed) >= units_of(tr.target)
+            or fixed == tr.short.strip()
+            or breaks_address(v.unit_id, fixed)
+        ):
+            fixed = None
+        found[v.unit_id] = {"was": tr.short, "problem": v.problem, "now": fixed}
+        translations[v.unit_id] = tr.model_copy(update={"short": fixed or tr.target})
+    return found
+
+
+def _rooms(units: list[Unit], t, media_end_ms: int) -> dict[str, int]:
+    """Each line's room (timing.room_ms) between the neighbours dub_unit places it between."""
+    out: dict[str, int] = {}
+    last = len(units) - 1
+    for i, u in enumerate(units):
+        gb = u.start_ms - units[i - 1].end_ms if i else u.start_ms
+        ga = units[i + 1].start_ms - u.end_ms if i < last else media_end_ms - u.end_ms
+        out[u.id] = room_ms(u.slot_ms, gb, ga, t, edge_before=i == 0, edge_after=i == last)
+    return out
 
 
 def _farther(new_ms: int, cur_ms: int, slot_ms: int) -> bool:
@@ -2319,6 +2436,7 @@ def _write_outputs(
     speaker_unsure: set[str] | None = None,
     wordings: dict[str, list[dict[str, Any]]] | None = None,
     voice_refs: dict[str, str] | None = None,
+    short_checks: dict[str, dict[str, Any]] | None = None,
 ) -> str:
     tracer.save(job_dir / "trace.json")
     with open(job_dir / "routes.jsonl", "w", encoding="utf-8") as f:
@@ -2354,6 +2472,8 @@ def _write_outputs(
                 "wordings": (wordings or {}).get(u.id),
                 # M12: the line whose delivery take 0 was cloned from (None: the usual voice)
                 "voice_ref": (voice_refs or {}).get(u.id),
+                # M14: the short wording the meaning check replaced (was, problem, now)
+                "short_check": (short_checks or {}).get(u.id),
             }
         )
     (job_dir / "tiles.json").write_text(

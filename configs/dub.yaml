@@ -20,6 +20,7 @@ timing:
   min_pause_ms: 120
   tail_guard_ms: 150
   strict: false
+  variant_room: true           # M14: the full wording when it fits the slot and its share of the pauses
   phrase_align: true           # M11: the take pauses where its actor pauses (ops/phrases.py)
   phrase_pause_ms: 250         # the actor's pauses shorter than this are not pauses
   phrase_rate: [0.87, 1.15]    # how much a piece of the take may be slowed down / sped up
@@ -68,6 +69,10 @@ speakers:
 translate:
   window_units: 12             # units per LLM call
   context_units: 3             # neighbouring units sent as context
+  # M14: the translator is told how long each line may run with the pauses around it, and
+  # (final profile) every short wording is checked against the full one for lost meaning
+  room_hint: true
+  check_short: true
 
 # M5: units voiced at the same time. The GPU workers batch whatever is queued (continuous
 # batching, up to each manifest's limits.max_batch), so this also bounds the TTS batch.
@@ -92,6 +97,7 @@ defaults:
   mt.context:     [claude_cli, llm_api]
   mt.translate:   [claude_cli, llm_api]
   mt.rewrite:     [claude_cli, llm_api]
+  mt.check_short: [claude_cli]
   text.speakers:  [claude_cli]     # M8: who says each line (read from the script)
   tts.synthesize: [omnivoice]
 

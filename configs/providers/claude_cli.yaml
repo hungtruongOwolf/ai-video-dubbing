@@ -1,7 +1,7 @@
 # Translation with your Claude subscription through the Claude Code CLI (`claude -p`).
 # Personal use only. See docs/claude-subscription.md.
 id: claude_cli
-op: [mt.context, mt.translate, mt.rewrite, text.boundaries, text.speakers]
+op: [mt.context, mt.translate, mt.rewrite, mt.check_short, text.boundaries, text.speakers]
 runtime: inproc
 impl: dub.providers.claude_cli:ClaudeCLI
 requires_bin: [claude]
@@ -23,8 +23,9 @@ op_params:
   text.speakers: {model: fable}
 prompt_files:                  # prompt text is hashed into the cache key
   mt.context: mt_context.v2.md       # M10: names, aliases, motifs, name policy
-  mt.translate: mt_translate.v2.md   # M10: dubbing style guide (meaning, mishearing, register, variants)
+  mt.translate: mt_translate.v3.md   # M14: max_units, the room around the line
   mt.rewrite: mt_rewrite.v1.md
+  mt.check_short: mt_check_short.v1.md
   text.boundaries: text_boundaries.v1.md
   text.speakers: text_speakers.v1.md
 limits: {max_concurrency: 8}   # M5: rewrites of a 60-min final queue behind translation
@@ -32,4 +33,4 @@ on_error:
   usage_limit: pause_then_retry
   retry_wait_s: [60, 300]      # then give up; finished windows stay cached, rerun later
 license: Claude subscription (personal use only)
-description: Context pass (summary, glossary, cast sheet), window translation, shortening rewrites, who says each line.
+description: Context pass (summary, glossary, cast sheet), window translation, shortening rewrites, a meaning check of short wordings, who says each line.

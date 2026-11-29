@@ -48,6 +48,9 @@ from dub.contracts.v1 import (
     Relation,
     RewriteReq,
     RewriteRes,
+    ShortCheck,
+    ShortCheckReq,
+    ShortVerdict,
     SpeakersReq,
     TranslateReq,
     Translation,
@@ -139,6 +142,17 @@ class LLMRewrite(_S):
     text: str
 
 
+class LLMShortVerdict(_S):
+    unit_id: str
+    ok: bool
+    problem: str | None
+    short: str | None
+
+
+class LLMShortCheck(_S):
+    items: list[LLMShortVerdict]
+
+
 class LLMBoundaries(_S):
     ends: list[int]
 
@@ -210,8 +224,18 @@ def context_prompt(req: ContextReq) -> str:
     )
 
 
+def _units_in(ms: int, units_per_s: float) -> int:
+    return max(1, round(ms / 1000 * units_per_s))
+
+
 def translate_prompt(req: TranslateReq) -> str:
     unit_name = {"syllable": "syllables", "char": "characters", "word": "words"}[req.speech_unit]
+
+    def room(u: Unit) -> dict[str, int]:
+        """max_units when the pauses around the line hold at least one more unit (M14)."""
+        n = _units_in(req.room_ms.get(u.id, 0), req.units_per_s)
+        return {"max_units": n} if n > _units_in(u.slot_ms, req.units_per_s) else {}
+
     payload = {
         "source_language": req.src_lang,
         "target_language": req.tgt_lang,
@@ -242,7 +266,8 @@ def translate_prompt(req: TranslateReq) -> str:
                 "time": _clock(u.start_ms),
                 "speaker": u.speaker,
                 "seconds": round(u.slot_ms / 1000, 2),
-                "target_units": max(1, round(u.slot_ms / 1000 * req.units_per_s)),
+                "target_units": _units_in(u.slot_ms, req.units_per_s),
+                **room(u),
                 "text": u.text,
                 **({"fix": req.feedback[u.id]} if u.id in req.feedback else {}),
             }
@@ -255,6 +280,44 @@ def translate_prompt(req: TranslateReq) -> str:
 
 def rewrite_prompt(req: RewriteReq) -> str:
     return json.dumps(req.model_dump(), ensure_ascii=False, indent=1)
+
+
+def short_check_prompt(req: ShortCheckReq) -> str:
+    unit_name = {"syllable": "syllables", "char": "characters", "word": "words"}[req.speech_unit]
+    payload = {
+        "source_language": req.src_lang,
+        "target_language": req.tgt_lang,
+        "length_unit": unit_name,
+        "summary": req.summary,
+        "items": [
+            {
+                "unit_id": it.unit_id,
+                "time": _clock(it.start_ms),
+                "speaker": it.speaker,
+                "source": it.source_text,
+                "target": it.target,
+                "target_units": it.target_units,
+                "short": it.short,
+                "short_units": it.short_units,
+            }
+            for it in req.items
+        ],
+    }
+    return json.dumps(payload, ensure_ascii=False, indent=1)
+
+
+def to_short_check(out: LLMShortCheck, req: ShortCheckReq) -> ShortCheck:
+    """The verdicts for the items asked about; an item the answer left out counts as ok."""
+    asked = {it.unit_id for it in req.items}
+    got = {v.unit_id: v for v in out.items if v.unit_id in asked}
+    return ShortCheck(
+        items=[
+            ShortVerdict(unit_id=v.unit_id, ok=v.ok, problem=v.problem,
+                         short=(v.short or None) if not v.ok else None)
+            if (v := got.get(it.unit_id)) else ShortVerdict(unit_id=it.unit_id, ok=True)
+            for it in req.items
+        ]
+    )  # fmt: skip
 
 
 def boundary_windows(n: int, core: int, context: int) -> list[tuple[int, int, int, int]]:
@@ -475,6 +538,9 @@ class ClaudeCLI:
         if op == "mt.rewrite":
             out = self.invoke(system, rewrite_prompt(req), LLMRewrite, ctx)
             return RewriteRes(text=out.text)
+        if op == "mt.check_short":
+            out = self.invoke(system, short_check_prompt(req), LLMShortCheck, ctx)
+            return to_short_check(out, req)
         if op == "text.boundaries":
             return self.boundaries(system, req, ctx)
         if op == "text.speakers":

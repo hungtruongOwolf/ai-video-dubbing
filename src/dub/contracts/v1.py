@@ -412,6 +412,9 @@ class TranslateReq(Model):
     speech_unit: Literal["syllable", "char", "word"] = "syllable"
     units_per_s: float = 4.5  # estimated speaking rate of the target language
     feedback: dict[str, str] = Field(default_factory=dict)  # unit id -> problem to fix
+    # M14: unit id -> the longest the line may run, with its share of the pauses around it
+    # (timing.room_ms); the translator may use it when the meaning needs more than the slot
+    room_ms: dict[str, int] = Field(default_factory=dict)
     # Lines that are only laughter or cries (kept in the original audio): the translator may
     # return them empty (prompt v2: laughter is never written out)
     wordless: list[str] = Field(default_factory=list)
@@ -445,6 +448,38 @@ class RewriteReq(Model):
 
 class RewriteRes(Model):
     text: str
+
+
+class ShortItem(Model):
+    """A line's condensed wording, to check against its full translation (M14)."""
+
+    unit_id: str
+    speaker: str
+    start_ms: int
+    source_text: str
+    target: str
+    short: str
+    target_units: int
+    short_units: int
+
+
+class ShortCheckReq(Model):
+    src_lang: str
+    tgt_lang: str
+    speech_unit: Literal["syllable", "char", "word"] = "syllable"
+    summary: str = ""
+    items: list[ShortItem]
+
+
+class ShortVerdict(Model):
+    unit_id: str
+    ok: bool  # the short says what the target says
+    problem: str | None = None  # what it loses or changes
+    short: str | None = None  # a corrected short; None: nothing shorter keeps the meaning
+
+
+class ShortCheck(Model):
+    items: list[ShortVerdict]
 
 
 # ---------------------------------------------------------------- TTS
@@ -773,6 +808,10 @@ ALL_MODELS: list[type[BaseModel]] = [
     TranslationBatch,
     RewriteReq,
     RewriteRes,
+    ShortItem,
+    ShortCheckReq,
+    ShortVerdict,
+    ShortCheck,
     SynthReq,
     SynthRes,
     Placement,
@@ -819,5 +858,6 @@ OPS: dict[str, tuple[type[BaseModel], type[BaseModel]]] = {
     "mt.context": (ContextReq, ContextSheet),
     "mt.translate": (TranslateReq, TranslationBatch),
     "mt.rewrite": (RewriteReq, RewriteRes),
+    "mt.check_short": (ShortCheckReq, ShortCheck),
     "tts.synthesize": (SynthReq, SynthRes),
 }
