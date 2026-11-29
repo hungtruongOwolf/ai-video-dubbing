@@ -40,5 +40,21 @@ reference. The lines voiced from it sound as Vietnamese as a native voice (p(vi)
 stay close to the actor (similarity 0.911, against 0.936 for the short clip and 1.011 for the
 long one).
 
+The self-referenced voices stay their speakers (`experiments/ref_identity.py`: the closest of the
+drama's 11 speaker centroids, ECAPA; gender and age from `audio.voice_profile`, against the
+cast sheet):
+
+| Voice | Closest to its own speaker | Margin over the next | Gender as cast |
+|---|---:|---:|---:|
+| short Chinese clip | 92% | +0.098 | 100% |
+| long Chinese clip | 98% | +0.144 | 100% |
+| Vietnamese self-reference | 95% | +0.118 | 100% |
+| ... the self-references themselves (4) | 100% | +0.141 | 100% |
+| a native Vietnamese voice (control) | 0% | -0.151 | 25% |
+
+The confusions are the two mothers (S4 heard closer to S7: 2 takes of 20 with the long clip, 3
+with the self-reference) and once S5 -> S10; the two young women S1 and S5 were never confused
+with a self-reference.
+
 Not done yet: a reference choice in the pipeline (short clips or self-references, also for the
 delivery-matched clips of M12) and its A/B on the whole drama.
