@@ -54,3 +54,15 @@ def test_an_empty_404_from_the_proxy_is_tried_again(monkeypatch):
     answers[:] = [(404, b'{"error": "no route /x"}'), (200, b"{}")]
     with pytest.raises(remote.RemoteError):
         remote.Dubd("http://x", "t")._json("POST", "/x", {})
+
+
+def test_runpod_out_of_stock_messages_try_the_next_gpu():
+    from dub import remote
+
+    for msg in (
+        "There are no longer any instances available with the requested specifications.",
+        "This machine does not have the resources to deploy your pod. Please try a different "
+        "machine",
+    ):
+        assert any(h in msg.lower() for h in remote.CAPACITY_HINTS), msg
+    assert not any(h in "invalid api key" for h in remote.CAPACITY_HINTS)

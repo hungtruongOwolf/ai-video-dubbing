@@ -43,6 +43,7 @@ CAPACITY_HINTS = (
     "no gpu",
     "unavailable",
     "could not find",
+    "does not have the resources",  # 2026-11: "This machine does not have the resources to..."
 )
 
 
