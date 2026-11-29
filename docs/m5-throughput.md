@@ -139,3 +139,38 @@ utilized due to negligible performance improvements"). The differences were run-
 variation (each setting reloaded the model; the first run after a worker restart was the
 slowest). The setting is removed; separation precision and sample rate are measured in the
 post-M6 notes instead.
+
+## Later: a 38-minute drama (2026-11-29, code of M14)
+
+A Chinese short drama, 37.9 minutes, burned-in subtitles, 12 characters, dubbed into
+Vietnamese with `dub bench speed VIDEO --remote --profile final --fresh` (every step computed
+again, the laptop's subtitle reading too) on an RTX PRO 4500 ($0.72/h). 791 lines, of which
+503 are voiced (the others are merged into them or kept in the original audio).
+
+| Step | Wall | GPU |
+|---|---:|---:|
+| Laptop: rent the pod (answers after 32 s), extract the audio, read 736 subtitle cues, upload | 194 s | |
+| 1 decode | 5 s | 0% |
+| 2 separate ∥ transcribe | 119 s | 63% |
+| 3 who speaks when (diarization, turn-by-turn ASR, subtitles merged, 3 LLM readings of who says each line) | 332 s | 27% |
+| 4 summary, glossary, cast sheet (LLM) | 37 s | 47% |
+| 5 translate (78 calls), forms of address, meaning check of 430 short wordings | 389 s | 43% |
+| 6 voice and fit 503 lines (1126 syntheses, 1265 back-checks) | 306 s | 92% |
+| 7 mix, master, subtitles | 40 s | 6% |
+| Download the dub | ~20 s | |
+| **Command to dubbed audio** | **1447 s (24.1 min)** | job: 52% |
+
+The job alone took 1229 s on the pod, 1.85 times faster than real time. About half of it waits
+on the LLM (steps 3-5: the readings of who speaks, translation, checks); only the voicing keeps
+the GPU busy. Step 5 includes about 3 minutes lost on one line (below).
+
+Two failures on the way, both fixed:
+- **The laptop lost DNS for a few seconds** and its job poll died, while the pod went on.
+  Reads from dubd are now tried again for about 10 minutes.
+- **One line failed the whole job.** Whisper heard "by bwd6" in a 520 ms gap with no subtitle;
+  the translator left it empty on all three tries and the job stopped. A window whose tries
+  all come back incomplete is now translated again in halves, and a line still left empty
+  keeps its original audio. On the measured run the line was translated alone, after four
+  levels of halving (about 2 minutes), and again in the forms-of-address round. Failed calls
+  are not cached, so a rerun pays this again. Lines kept in the original audio where the
+  source shows no subtitle no longer get one in the dub.
