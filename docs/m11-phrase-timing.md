@@ -108,3 +108,23 @@ silence is added to the request. VieNeu and OmniVoice score the same at the same
 Statements ending in a level or falling tone rise by more than 1.5 semitones at their end in
 13% of the lines, with either engine and either reference, before and after: not the stretch
 and not the references.
+
+### Statements that rise at their end
+
+That rise comes from the TTS itself, so the QA gate now checks it (`dub.ops.intonation`,
+`qa.end_rise_max_st`): a statement (a line ending with a full stop) whose last syllable has a
+level or falling tone (ngang, huyền, nặng) fails a take that rises more than 2 semitones over
+its last 300 ms of voice, and the final profile tries another seed. The pitch tracker's
+errors are cleaned first: 4 of the first 13 "rises" were octave jumps or spikes of 400-500 Hz
+in the last frames, read as 11-15 semitones. Cleaned, the level statements of the drama change
+by -0.75 semitones at the median, and the statements ending in a rising tone (sắc, ngã) by
++2.24: the measure tells the tones apart.
+
+The drama again (20 more syntheses, 189 s on the pod):
+
+| | Before | After |
+|---|---:|---:|
+| Level statements rising > 2 semitones at their end | 12 of 151 | 0 of 146 |
+| ... their median change | -0.75 | -0.95 |
+| DNSMOS OVRL of the 15 lines with a new take | 2.85 | 3.01 |
+| Back-check CER of those lines | 0.021 | 0.015 |

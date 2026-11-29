@@ -127,9 +127,18 @@ qa:
   other_margin: 0.05   # fail when the take sounds more like another speaker
   voice_min_ms: 1200   # shorter takes are not judged on voice
   tail_min: 0.6        # share of the line's last quarter the ASR heard (truncation)
+  end_rise_max_st: 2.0 # a statement may rise this much at its end (semitones; 0 = no check)
 ```
 
 Why these values: [m4-speakers-routing.md](m4-speakers-routing.md#voices-and-the-qa-gate).
+The end-of-statement check runs for languages whose langpack lists `rising_tone_marks`
+(Vietnamese: sắc, hỏi, ngã): a line ending with a full stop whose last syllable has none of
+them must not rise at its end
+([m11-phrase-timing.md](m11-phrase-timing.md#statements-that-rise-at-their-end)).
+
+Two timing settings guard the sound of the voice: `timing.stretch_engine: atempo` (the
+rubberband stretch made voices robotic) and `timing.min_rate: 0.8` (an exact engine is never
+asked to read slower than 0.8x the average rate).
 
 ## Cast corrections
 
