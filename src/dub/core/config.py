@@ -35,6 +35,9 @@ class Caps(Cfg):
     duration_control: Literal["exact", "relative", "rate", "none", "preserving"] = "none"
     max_out_s: float | None = None
     needs_ref_text: bool = False
+    # clones by continuing its prompt: the reference's language carries into the output (a
+    # Chinese reference gives Vietnamese with a Chinese accent; voice.self_ref)
+    ref_accent: bool = False
     sample_rate: int | None = None
 
 
@@ -125,6 +128,9 @@ class Langpack(Cfg):
     # Two plain sentences in the language: each voice speaks them once so we can measure the
     # silence the TTS adds inside the length we ask for, and ask for that much more.
     calibration: list[str] = Field(default_factory=list)
+    # neutral sentences voiced from each actor's clip into a target-language reference
+    # (voice.self_ref)
+    self_ref: list[str] = Field(default_factory=list)
     # A line made only of these (laughter, a cry, a filler: 哈哈, 啊, "uh-huh") keeps its
     # original audio: dubbed, "Ha" sounds fake and rarely fits a 20 ms slot. A regex matched
     # against the whole line, lower-cased, without spaces and punctuation; "" = none.
@@ -278,6 +284,15 @@ class VoiceCfg(Cfg):
     # by style_margin_rel (median units)
     style_by: str = "both"  # M13 A/B: see docs/m13-emotion2vec.md
     style_margin_rel: float = 0.25
+    # Engines with caps.ref_accent voice every line from a reference in the target language,
+    # in the actor's own cloned voice: the langpack's `self_ref` sentences voiced from the
+    # actor's clip, those that pass the checks (language >= self_ref_lid_min, CER <=
+    # self_ref_cer_max, closest to their own speaker, gender as cast), the best `self_ref_keep`
+    # joined (dub.ops.self_ref; docs/accent-references.md)
+    self_ref: bool = False
+    self_ref_lid_min: float = 0.98
+    self_ref_cer_max: float = 0.1
+    self_ref_keep: int = 2
 
 
 class SpeakersCfg(Cfg):

@@ -1,0 +1,112 @@
+"""Target-language references in the actor's own voice (voice.self_ref, dub.ops.self_ref)."""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+
+from dub.contracts.v1 import JoinReq
+from dub.ops.audio_io import read_wav, write_wav
+from dub.ops.self_ref import Candidate, check, join, pick
+from tests.conftest import requires_ffmpeg
+
+
+def _c(p=0.999, cer=0.0, closest="S2", sim=0.6, gender="male") -> Candidate:
+    return Candidate(text="x", audio_key="k", dur_ms=2500, p_lang=p, cer=cer, closest=closest,
+                     sim=sim, gender=gender)  # fmt: skip
+
+
+def test_a_candidate_must_sound_vietnamese_say_its_words_and_stay_its_speaker():
+    assert check(_c(), "S2", "male", "vi", 0.98, 0.1) == []
+    # ref_accent.py: lines voiced from the 8.4 s Chinese clips had p(vi) 0.627
+    assert check(_c(p=0.63), "S2", "male", "vi", 0.98, 0.1) == ["p(vi) 0.63"]
+    assert check(_c(cer=0.2), "S2", "male", "vi", 0.98, 0.1) == ["CER 0.20"]
+    # the two mothers of the drama: S4 heard closer to S7
+    assert check(_c(closest="S7"), "S2", "male", "vi", 0.98, 0.1) == ["closer to S7"]
+    assert check(_c(gender="female"), "S2", "male", "vi", 0.98, 0.1) == ["heard female"]
+
+
+def test_what_was_not_measured_does_not_fail_a_candidate():
+    # no language ID (an ASR that forces its language), one speaker, no gender either side
+    c = _c(p=None, closest=None, gender="unknown")
+    assert check(c, "S2", "male", "vi", 0.98, 0.1) == []
+    assert check(_c(), "S2", "unknown", "vi", 0.98, 0.1) == []
+
+
+def test_the_most_vietnamese_passing_candidates_are_joined_in_their_order():
+    cands = [_c(p=0.99), _c(p=0.999, sim=0.5), _c(p=0.999, sim=0.7), _c(p=0.9999)]
+    cands[3].failed = ["closer to S7"]
+    assert pick(cands, 2) == [1, 2]  # same p(vi) to 3 places: the closer voice first
+    assert pick(cands, 1) == [2]
+    for c in cands:
+        c.failed = ["CER 0.30"]
+    assert pick(cands, 2) == []
+
+
+def test_clips_are_joined_with_a_gap_and_their_spans_returned(tmp_path):
+    from dub.store.cas import CAS
+
+    cas = CAS(tmp_path / "cas")
+    keys = []
+    for n in (24000, 12000):  # 1.0 s and 0.5 s at 24 kHz
+        p = tmp_path / f"{n}.wav"
+        write_wav(p, np.full(n, 0.1, dtype=np.float32), 24000)
+        keys.append(cas.put_file(p))
+    res = join(JoinReq(audio_keys=keys, gap_ms=250), cas)
+    assert res.spans == [(0, 1000), (1250, 1750)] and res.dur_ms == 1750
+    x, sr = read_wav(cas.path(res.audio_key))
+    assert sr == 24000 and len(x) == 42000
+    assert np.all(x[24000:30000] == 0) and abs(float(x[100, 0]) - 0.1) < 1e-3
+
+
+@requires_ffmpeg
+def test_lines_are_voiced_from_their_self_reference(tmp_path, monkeypatch):
+    """With an engine that copies the reference's language, every line is voiced from a clip
+    built by the job (or the fallback it logged), never from the source-language clip."""
+    from dub.cli import main
+    from dub.demo import make_demo
+    from dub.ops import self_ref
+    from dub.providers.fake import FakeTTS
+
+    asked: list[tuple[str, str | None, str | None]] = []
+    real = FakeTTS.op_tts_synthesize
+
+    def synth(self, req, ctx):
+        asked.append((req.unit_id, req.voice_key, req.voice_text))
+        return real(self, req, ctx)
+
+    monkeypatch.setattr(FakeTTS, "op_tts_synthesize", synth)
+    # the fake voice print cannot tell the fake clones' speakers apart
+    real_check = self_ref.check
+    monkeypatch.setattr(self_ref, "check", lambda *a: [w for w in real_check(*a)
+                                                       if not w.startswith("closer")])  # fmt: skip
+    video, _ = make_demo(tmp_path / "demo")
+    ws = tmp_path / "ws"
+    args = ["run", str(video), "--to", "vi", "--fake", "--workspace", str(ws), "--speakers", "2",
+            "--use", "tts.synthesize=fake_tts_exact",
+            "--param", "dub.voice.self_ref=true"]  # fmt: skip
+    assert main(args) == 0
+    job = next(p for p in (ws / "jobs").iterdir() if p.is_dir())
+    sr = json.loads((job / "self_refs.json").read_text(encoding="utf-8"))
+    refs = json.loads((job / "refs.json").read_text(encoding="utf-8"))
+    rows = sr["rows"]
+    assert {r["speaker"] for r in rows if r["kind"] == "reference"} <= {
+        r["speaker"] for r in refs["refs"]
+    }
+    assert all(len(r["candidates"]) == 4 for r in rows)
+    m = json.loads((job / "metrics.json").read_text(encoding="utf-8"))["self_refs"]
+    assert m["reference"]["clips"] == sum(r["kind"] == "reference" for r in rows)
+
+    source_clips = {r["audio_key"] for r in [*refs["refs"], *refs["styles"]]}
+    built = {r["ref"] for r in rows if "ref" in r}
+    fallback = {r["fallback"] for r in rows if r.get("fallback") not in (None, "reference")}
+    kept = {r["clip"] for r in rows if "ref" not in r and "fallback" not in r}
+    assert built and m["reference"]["built"] == len([r for r in rows if r["kind"] == "reference"])
+    lines = [(u, k, t) for u, k, t in asked if not u.startswith(("self-ref", "calibration"))]
+    assert lines and {k for _, k, _ in lines} <= built | fallback | kept
+    assert not ({k for _, k, _ in lines} & source_clips - fallback - kept)
+    # a built reference is cloned with its Vietnamese sentences as its transcript
+    said = {r["ref"]: " ".join(r["candidates"][i]["text"] for i in r["kept"])
+            for r in rows if "ref" in r}  # fmt: skip
+    assert all(t == said[k] for _, k, t in lines if k in said)

@@ -1,0 +1,95 @@
+"""References in the target language, in the actor's own cloned voice ("self-references").
+
+A cross-lingual clone (OmniVoice) continues its prompt: the reference clip and its transcript.
+On the 38-minute zh drama, the longer the Chinese reference, the more Chinese its Vietnamese
+(docs/accent-references.md): Whisper's p(vi) of the lines was 0.986 from a 2.8 s clip, 0.627
+from 8.4 s (the dub's main references), 0.111 from 24 s. A Vietnamese reference does not carry
+a Chinese accent: four neutral Vietnamese sentences are voiced from the actor's clip, the ones
+that pass every check below are kept, and the best two, joined (~5 s), become the reference
+with their Vietnamese text. Lines voiced from it: p(vi) 0.997 (a native voice: 0.999), voice
+similarity to the actor 0.911 (0.936 from the short clip, 1.011 from the long one), gender as
+cast 80 of 80, the closest of the 11 speakers 95% (experiments/ref_accent.py, ref_identity.py).
+
+A candidate sentence is kept when:
+- it sounds like the target language (Whisper's probability, `lid_min`);
+- it says its words (back-check CER, `cer_max`);
+- of all the speakers' voice centroids, its voice is closest to its own speaker's;
+- the voice classifier hears the cast sheet's gender (when both are known).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from dub.contracts.v1 import JoinReq, JoinRes
+from dub.ops.audio_io import read_wav, write_wav
+from dub.store.cas import CAS
+
+GENDERS = ("female", "male")
+
+
+@dataclass
+class Candidate:
+    """One sentence voiced from a clip, and what the checks heard."""
+
+    text: str
+    audio_key: str  # trimmed take
+    dur_ms: int
+    p_lang: float | None = None  # probability of the target language (None: not measured)
+    cer: float = 0.0
+    closest: str | None = None  # speaker whose centroid is closest (None: one speaker)
+    margin: float | None = None  # similarity to its own speaker minus the next closest
+    sim: float | None = None  # similarity to its own speaker's centroid
+    gender: str = "unknown"
+    failed: list[str] = field(default_factory=list)
+
+
+def check(
+    c: Candidate, speaker: str, gender: str, lang: str, lid_min: float, cer_max: float
+) -> list[str]:
+    """Why the candidate cannot be a reference (empty: it can)."""
+    why = []
+    if c.p_lang is not None and c.p_lang < lid_min:
+        why.append(f"p({lang}) {c.p_lang:.2f}")
+    if c.cer > cer_max:
+        why.append(f"CER {c.cer:.2f}")
+    if c.closest is not None and c.closest != speaker:
+        why.append(f"closer to {c.closest}")
+    if gender in GENDERS and c.gender in GENDERS and c.gender != gender:
+        why.append(f"heard {c.gender}")
+    return why
+
+
+def pick(cands: list[Candidate], keep: int) -> list[int]:
+    """The candidates to join: those that passed, the most target-language first, then the
+    closest to the speaker."""
+    ok = [i for i, c in enumerate(cands) if not c.failed]
+    ok.sort(key=lambda i: (-round(cands[i].p_lang or 0.0, 3), -(cands[i].sim or 0.0), i))
+    return sorted(ok[:keep])
+
+
+def join(req: JoinReq, cas: CAS) -> JoinRes:
+    """Clips joined with `gap_ms` of silence between them (mono, at the first clip's rate);
+    the span of each clip in the result."""
+    parts, spans, sr0, at = [], [], None, 0
+    for k in req.audio_keys:
+        x, sr = read_wav(cas.path(k))
+        sr0 = sr0 or sr
+        if sr != sr0:
+            raise ValueError(f"cannot join clips at {sr} and {sr0} Hz")
+        if parts:
+            parts.append(np.zeros(int(sr0 * req.gap_ms / 1000), dtype=np.float32))
+            at += len(parts[-1])
+        mono = x.mean(axis=1).astype(np.float32)
+        spans.append((round(at * 1000 / sr0), round((at + len(mono)) * 1000 / sr0)))
+        parts.append(mono)
+        at += len(mono)
+    if sr0 is None:
+        raise ValueError("nothing to join")
+    out = cas.tmp_path(".wav")
+    write_wav(out, np.concatenate(parts), sr0)
+    return JoinRes(
+        audio_key=cas.put_file(out, move=True), dur_ms=round(at * 1000 / sr0), spans=spans
+    )

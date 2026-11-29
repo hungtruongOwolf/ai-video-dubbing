@@ -49,6 +49,8 @@ from dub.contracts.v1 import (
     HardsubCue,
     HardsubFix,
     HardsubReq,
+    JoinReq,
+    JoinRes,
     LineLevel,
     LineLevelReq,
     MasterReq,
@@ -118,6 +120,7 @@ from dub.ops import qa as qa_ops
 from dub.ops import refs as refs_ops
 from dub.ops import risk as risk_ops
 from dub.ops import segment as segment_ops
+from dub.ops import self_ref as selfref_ops
 from dub.ops import speakers as speaker_ops
 from dub.ops import subs as subs_ops
 from dub.ops import vad as vad_ops
@@ -743,6 +746,8 @@ async def run_job(
         # take 0 in the delivery of the line (M12); retakes and other engines in the speaker's
         # usual voice, the safe one when a take failed the QA gate
         ref = (line_refs.get(u.id) if take == 0 else None) or refs.for_speaker(u.speaker)
+        if ref is not None and m.caps.ref_accent:  # a reference in the target language
+            ref = self_refs.by_key.get(ref.audio_key, ref)
         exact = m.caps.duration_control == "exact"
         return SynthReq(
             unit_id=u.id,
@@ -805,6 +810,7 @@ async def run_job(
                 if will_rewrite(u, text, pred) or u.id in ue.original:
                     return
                 seed = ue.seed.get(u.id, 0)
+                await self_refs_ready()
                 take: SynthRes = await cx.call(
                     "tts.synthesize",
                     lambda m: synth_request(u, text, pred, seed, m),
@@ -819,6 +825,41 @@ async def run_job(
                     await qa_take(u, trimmed.audio_key, text)
             except Exception as e:  # noqa: BLE001 - the voicing pass redoes it and reports
                 log(f"      voicing ahead of {u.id} failed: {e}")
+
+    # Engines that copy the reference's language (OmniVoice): a reference in the target
+    # language per clip, built while the script is translated (the LLM leaves the GPU free);
+    # voicing waits for it.
+    self_refs = SelfRefs({}, {}, [])
+    self_task: asyncio.Task | None = None
+    if vc.self_ref and not spec.subs_only:
+        used = {r.speaker for r in refs.refs if any(u.speaker == r.speaker for u in voiced)}
+        clips = [r for r in refs.refs if r.speaker in used]
+        seen = {r.audio_key for r in clips}
+        for r in line_refs.values():
+            if r.audio_key not in seen:
+                seen.add(r.audio_key)
+                clips.append(r)
+        genders = {c.id: c.gender for c in sheet.cast.speakers}
+        self_task = asyncio.create_task(
+            _self_refs(cx, refs, clips, styles, tgt_lp, spec.tgt_lang, lid_ok(), genders, log)
+        )
+
+    async def self_refs_ready() -> None:
+        nonlocal self_refs, self_task
+        task = self_task
+        if task is None:
+            return
+        try:
+            built: SelfRefs | Exception = await task
+        except (RoutingError, ProviderError) as e:
+            built = e
+        if self_task is task:  # the first waiter to wake sets them up
+            self_task = None
+            if isinstance(built, SelfRefs):
+                self_refs = built
+                tts_pad.update(built.pads)
+            else:
+                log(f"      self-references skipped: {str(built)[:200]}")
 
     lost: set[str] = set()  # lines the translator kept leaving empty: kept in the original audio
 
@@ -1025,6 +1066,7 @@ async def run_job(
     engine = "atempo" if t.stretch_engine == "atempo" else media_ops.stretch_engine()
     if not spec.subs_only:
         stage(f"[6/7] voicing and fitting {len(units)} units")
+        await self_refs_ready()
         sem = asyncio.Semaphore(cfg.dub.throughput.units_in_flight)
 
         def neighbor(u: Unit, other: Unit, gap: int) -> Neighbor:
@@ -1574,6 +1616,8 @@ async def run_job(
         metrics["short_corrected"] = sum(1 for c in short_checks.values() if c["now"])
     if lost:
         metrics["untranslated_original"] = len(lost)
+    if self_refs.rows:
+        metrics["self_refs"] = _self_ref_metrics(self_refs)
     result = JobResult(
         job_id=job_id,
         job_dir=job_dir,
@@ -1618,6 +1662,10 @@ async def run_job(
     log(f"      {summary}")
     # the voice references used (clip key, transcript): review, experiments, re-voicing
     (job_dir / "refs.json").write_text(refs.model_dump_json(indent=1), encoding="utf-8")
+    if self_refs.rows:
+        (job_dir / "self_refs.json").write_text(
+            json.dumps({"rows": self_refs.rows, "pads": self_refs.pads}, ensure_ascii=False,
+                       indent=1), encoding="utf-8")  # fmt: skip
     cx.flush_stats()
     ws.db.upsert_job(
         job_id,
@@ -2372,6 +2420,259 @@ async def _audition_voices(
         pads,
         [a for _, a in picked],
     )
+
+
+SELF_REF_SEED = 11
+SELF_REF_SHORT_S = 4.0  # no self-reference: a clip this short is kept (2.8 s: p(vi) 0.986)
+
+
+@dataclass
+class SelfRefs:
+    by_key: dict[str, VoiceRef]  # clip key -> the reference to voice from instead
+    pads: dict[str, int]  # speaker -> silence pad of its self-reference (exact engines)
+    rows: list[dict[str, Any]]  # per clip: the candidates, what failed, what was used
+
+
+async def _self_refs(
+    cx: Ctx,
+    refs: RefBank,
+    clips: list[VoiceRef],
+    styles: list[VoiceRef],
+    lp: Langpack,
+    lang: str,
+    lid: bool,
+    genders: dict[str, str],
+    log: Callable[[str], None],
+) -> SelfRefs:
+    """A reference in the target language for each clip a line is voiced from (the speakers'
+    references first, then the delivery clips of M12), in the actor's own cloned voice
+    (dub.ops.self_ref, docs/accent-references.md): the langpack's `self_ref` sentences voiced
+    from the clip, checked (language, CER, closest speaker, gender as cast), the best joined.
+
+    When no sentence passes, a speaker's reference falls back to its shortest clean clip
+    (short Chinese references carry little accent) unless the clip is short already; a
+    delivery clip falls back to what its speaker's reference became. Only for engines whose
+    clone copies the reference's language (caps.ref_accent)."""
+    none = SelfRefs({}, {}, [])
+    try:
+        pid = cx.router.route("tts.synthesize", dict(cx.facts)).chain[0]
+    except Exception:  # noqa: BLE001 - no TTS: nothing to voice from
+        return none
+    m = cx.cfg.providers[pid]
+    if not (m.caps.ref_accent and lp.self_ref and clips):
+        return none
+    exact = m.caps.duration_control == "exact"
+    vc = cx.cfg.dub.voice
+    cents = {r.speaker: r.centroid for r in refs.refs if r.centroid}
+    tgt = base_lang(lang)
+    c16s: dict[tuple[int, int], AudioRes] = {}
+
+    async def candidate(ref: VoiceRef, j: int, k: int, text: str) -> selfref_ops.Candidate:
+        subject = f"self-ref-{ref.speaker}"
+        req = SynthReq(
+            unit_id=f"self-ref-{ref.speaker}-{k}", text=unicodedata.normalize("NFC", text),
+            lang=lang, speaker=ref.speaker, seed=SELF_REF_SEED, voice_key=ref.audio_key,
+            voice_text=unicodedata.normalize("NFC", ref.text) if ref.text else None,
+            target_ms=predict_ms(text, lp.speech_unit, lp.units_per_s) if exact else None,
+        )  # fmt: skip
+        synth: SynthRes = await cx.call("tts.synthesize", req, subject=subject)
+        tr: TrimRes = await cx.local(
+            "audio.trim", media_ops.trim, TrimReq(audio_key=synth.audio_key), TrimRes,
+            subject=subject,
+        )  # fmt: skip
+        c16: AudioRes = await cx.local(
+            "audio.to_mono16k", media_ops.to_mono16k, AudioReq(audio_key=tr.audio_key),
+            AudioRes, subject=subject,
+        )  # fmt: skip
+
+        async def heard() -> WordTimeline:
+            return await cx.call(
+                "asr.backcheck",
+                TranscribeReq(audio_key=c16.audio_key, lang=lang, expected_text=text),
+                subject=subject,
+            )
+
+        async def vec() -> list[float] | None:
+            if not cents:
+                return None
+            e: Embeddings = await cx.call(
+                "audio.embed", EmbedReq(audio_key=c16.audio_key), subject=subject
+            )
+            return e.vectors[0]
+
+        async def lang_id() -> WordTimeline | None:
+            if not lid:
+                return None
+            return await cx.call(
+                "asr.transcribe",
+                TranscribeReq(audio_key=c16.audio_key, lang="auto", detect_only=True),
+                subject=subject,
+            )
+
+        chk, v, li = await asyncio.gather(heard(), vec(), lang_id())
+        words = qa_ops.plausible(chk.words, c16.dur_ms, text, lp.speech_unit, lp.joiner)
+        c = selfref_ops.Candidate(
+            text=text, audio_key=tr.audio_key, dur_ms=tr.dur_ms,
+            cer=round(min(1.0, cer(text, join_words(words, lp.joiner))), 3),
+        )  # fmt: skip
+        if li is not None and li.lang_probs:
+            c.p_lang = round(li.lang_probs.get(tgt, 0.0), 4)
+        if v is not None:
+            sims = {s: qa_ops.cosine(v, cv) for s, cv in cents.items()}
+            c.sim = round(sims.get(ref.speaker, 0.0), 4)
+            others = [x for s, x in sims.items() if s != ref.speaker]
+            if others and ref.speaker in sims:
+                c.closest = max(sims, key=sims.get)
+                c.margin = round(sims[ref.speaker] - max(others), 4)
+        c16s[(j, k)] = c16
+        return c
+
+    sentences = lp.self_ref
+    n = len(sentences)
+    flat = await asyncio.gather(*(candidate(r, j, k, t) for j, r in enumerate(clips)
+                                  for k, t in enumerate(sentences)))  # fmt: skip
+    cands = [list(flat[j * n : (j + 1) * n]) for j in range(len(clips))]
+
+    # gender: every candidate in one call of the voice classifier (one span each)
+    if any(genders.get(r.speaker) in selfref_ops.GENDERS for r in clips):
+        order = [(j, k) for j in range(len(clips)) for k in range(n)]
+        try:
+            whole: JoinRes = await cx.local(
+                "audio.join", selfref_ops.join,
+                JoinReq(audio_keys=[c16s[jk].audio_key for jk in order]), JoinRes,
+                subject="self-ref",
+            )  # fmt: skip
+            prof: VoiceProfiles = await cx.call(
+                "audio.voice_profile",
+                VoiceProfileReq(audio_key=whole.audio_key, spans=whole.spans,
+                                speakers=[str(i) for i in range(len(order))]),
+                subject="self-ref",
+            )  # fmt: skip
+            for voice in prof.voices:
+                j, k = order[int(voice.speaker)]
+                cands[j][k].gender = voice.gender
+        except (RoutingError, ProviderError) as e:
+            log(f"      self-references: gender not checked ({str(e)[:120]})")
+
+    by_key: dict[str, VoiceRef] = {}
+    rows: list[dict[str, Any]] = []
+    shortest: dict[str, VoiceRef] = {}
+    for st in styles:
+        if st.speaker not in shortest or st.seconds < shortest[st.speaker].seconds:
+            shortest[st.speaker] = st
+    main_keys = {r.audio_key for r in refs.refs}
+    for j, ref in enumerate(clips):
+        cs = cands[j]
+        for c in cs:
+            c.failed = selfref_ops.check(c, ref.speaker, genders.get(ref.speaker, "unknown"),
+                                         tgt, vc.self_ref_lid_min, vc.self_ref_cer_max)  # fmt: skip
+        kept = selfref_ops.pick(cs, vc.self_ref_keep)
+        main = ref.audio_key in main_keys
+        row: dict[str, Any] = {
+            "speaker": ref.speaker, "kind": "reference" if main else "delivery",
+            "clip": ref.audio_key, "unit_id": ref.unit_id, "seconds": ref.seconds,
+            "candidates": [dataclasses.asdict(c) for c in cs], "kept": kept,
+        }  # fmt: skip
+        if kept:
+            joined: JoinRes = await cx.local(
+                "audio.join", selfref_ops.join,
+                JoinReq(audio_keys=[cs[i].audio_key for i in kept]), JoinRes,
+                subject=f"self-ref-{ref.speaker}",
+            )  # fmt: skip
+            new = ref.model_copy(update={
+                "audio_key": joined.audio_key, "seconds": round(joined.dur_ms / 1000, 2),
+                "text": " ".join(cs[i].text for i in kept),
+            })  # fmt: skip
+            by_key[ref.audio_key] = new
+            row["ref"] = new.audio_key
+            row["ref_seconds"] = new.seconds
+        elif main:
+            alt = shortest.get(ref.speaker)
+            if ref.seconds > SELF_REF_SHORT_S and alt is not None and alt.seconds < ref.seconds:
+                by_key[ref.audio_key] = alt
+                row["fallback"] = alt.audio_key
+        else:
+            row["fallback"] = "reference"
+        rows.append(row)
+    for ref in clips:  # delivery clips without one: voiced as their speaker's reference
+        main_ref = refs.for_speaker(ref.speaker)
+        if ref.audio_key not in by_key and ref.audio_key not in main_keys and main_ref:
+            by_key[ref.audio_key] = by_key.get(main_ref.audio_key, main_ref)
+
+    # the silence an exact engine adds inside the length asked for, from the new reference
+    pads: dict[str, int] = {}
+    if exact and lp.calibration:
+
+        async def pad(spk: str, ref: VoiceRef) -> tuple[str, int]:
+            async def one(k: int, text: str) -> int:
+                req = SynthReq(
+                    unit_id=f"calibration-{spk}-{k}", text=text, lang=lang, speaker=spk, seed=0,
+                    voice_key=ref.audio_key, voice_text=ref.text,
+                    target_ms=predict_ms(text, lp.speech_unit, lp.units_per_s),
+                )  # fmt: skip
+                synth: SynthRes = await cx.call("tts.synthesize", req, subject=f"self-ref-{spk}")
+                tr: TrimRes = await cx.local(
+                    "audio.trim", media_ops.trim, TrimReq(audio_key=synth.audio_key), TrimRes,
+                    subject=f"self-ref-{spk}",
+                )  # fmt: skip
+                return tr.lead_ms + tr.tail_ms
+
+            got = await asyncio.gather(*(one(k, t) for k, t in enumerate(lp.calibration[:2])))
+            return spk, min(CALIB_MAX_PAD_MS, int(statistics.median(got)))
+
+        pads = dict(await asyncio.gather(*(
+            pad(r.speaker, by_key[r.audio_key]) for r in refs.refs if r.audio_key in by_key
+        )))  # fmt: skip
+
+    for row in rows:
+        if row["kind"] != "reference":
+            continue
+        cs = row["candidates"]
+        spk = row["speaker"]
+        if "ref" in row:
+            got = ", ".join(
+                (f"p({tgt}) {cs[i]['p_lang']:.2f} " if cs[i]["p_lang"] is not None else "")
+                + f"CER {cs[i]['cer']:.2f}"
+                for i in row["kept"]
+            )
+            log(f"      voice {spk}: {tgt} reference from {len(row['kept'])} of {len(cs)} "
+                f"sentences ({got}), {row['ref_seconds']:.1f} s"
+                + (f", silence pad {pads[spk]} ms" if spk in pads else ""))  # fmt: skip
+        else:
+            why = "; ".join(sorted({w for c in cs for w in c["failed"]}))[:160]
+            log(
+                f"      voice {spk}: no {tgt} reference ({why}): "
+                + ("its shortest clean clip" if "fallback" in row else "its clip as it is")
+            )
+    deliv = [r for r in rows if r["kind"] == "delivery"]
+    if deliv:
+        log(f"      delivery clips: {sum('ref' in r for r in deliv)} of {len(deliv)} with a "
+            f"{tgt} reference, the rest voiced as their speaker's")  # fmt: skip
+    return SelfRefs(by_key, pads, rows)
+
+
+def _self_ref_metrics(sr: SelfRefs) -> dict[str, Any]:
+    """How many clips got a target-language reference, and how those sound."""
+    out: dict[str, Any] = {}
+    for kind in ("reference", "delivery"):
+        rows = [r for r in sr.rows if r["kind"] == kind]
+        if not rows:
+            continue
+        kept = [r["candidates"][i] for r in rows for i in r["kept"]]
+        tried = [c for r in rows for c in r["candidates"]]
+        out[kind] = {
+            "clips": len(rows),
+            "built": sum("ref" in r for r in rows),
+            "fallback": sum("fallback" in r for r in rows),
+            "candidates_passed": round(sum(not c["failed"] for c in tried) / len(tried), 3),
+        }
+        langs = [c["p_lang"] for c in kept if c["p_lang"] is not None]
+        if langs:
+            out[kind]["kept_p_lang"] = round(sum(langs) / len(langs), 4)
+        fails = Counter(w.split()[0] for c in tried for w in c["failed"])
+        if fails:
+            out[kind]["failed"] = dict(fails)
+    return out
 
 
 def _voice_spans(

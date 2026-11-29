@@ -594,6 +594,19 @@ class AudioRes(Model):
     dur_ms: int
 
 
+class JoinReq(Model):
+    """Clips joined into one, with a short silence between them (dub.ops.self_ref)."""
+
+    audio_keys: list[str]
+    gap_ms: int = 250
+
+
+class JoinRes(Model):
+    audio_key: str
+    dur_ms: int
+    spans: list[tuple[int, int]]  # where each clip is in the result (start_ms, end_ms)
+
+
 class ProsodyReq(Model):
     """Prosody features (dub.ops.prosody) of spans of a WAV, or of the whole of it."""
 
