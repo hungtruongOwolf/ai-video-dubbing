@@ -139,6 +139,9 @@ class WordTimeline(Model):
     lang: str
     words: list[Word]
     lang_prob: float | None = None  # how sure the detected language is (detect_only)
+    # detect_only: the five likeliest languages and their probabilities (how Vietnamese a
+    # take sounds: p(vi), against p(zh) for an accent carried over from a Chinese voice)
+    lang_probs: dict[str, float] = {}
 
 
 # ---------------------------------------------------------------- diarization

@@ -94,10 +94,14 @@ class FasterWhisperASR:
         if req.detect_only:
             # the detection transcribe() runs first (same VAD, one 30 s window), without the
             # decoding: ~6 s a take with beam search and word times on a 5-minute drama
-            found, prob, _ = self.model.detect_language(
+            found, prob, probs = self.model.detect_language(
                 audio=audio.mean(axis=1), vad_filter=bool(p.get("vad_filter", True))
             )
-            return WordTimeline(lang=forced or found, words=[], lang_prob=round(float(prob), 3))
+            top = sorted(probs or [], key=lambda lp: -lp[1])[:5]
+            return WordTimeline(
+                lang=forced or found, words=[], lang_prob=round(float(prob), 3),
+                lang_probs={str(k): round(float(v), 4) for k, v in top},
+            )  # fmt: skip
         extra: dict = {}
         # A punctuated example nudges Whisper to write punctuation (zh/ja conversation often
         # comes out without any). initial_prompt conditions the first window, hotwords every one.
