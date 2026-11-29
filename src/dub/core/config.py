@@ -232,8 +232,9 @@ class ThroughputCfg(Cfg):
 class TranslateCfg(Cfg):
     window_units: int = 12  # units per LLM call
     context_units: int = 3  # neighbouring units sent along as context
-    # M14: tell the translator how long each line may run with the pauses around it
-    room_hint: bool = True
+    # M14: tell the translator how long each line may run with the pauses around it (max_units,
+    # prompt mt_translate.v3.md); off: the translator barely used it
+    room_hint: bool = False
     # M14 (final profile): an LLM checks every short wording against the full one; a short
     # that loses or changes the meaning is corrected, or dropped when nothing shorter keeps it
     check_short: bool = True

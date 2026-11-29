@@ -23,7 +23,8 @@ op_params:
   text.speakers: {model: fable}
 prompt_files:                  # prompt text is hashed into the cache key
   mt.context: mt_context.v2.md       # M10: names, aliases, motifs, name policy
-  mt.translate: mt_translate.v3.md   # M14: max_units, the room around the line
+  mt.translate: mt_translate.v2.md   # M10: dubbing style guide (meaning, mishearing, register, variants)
+  # M14: mt_translate.v3.md explains max_units; use it with translate.room_hint: true
   mt.rewrite: mt_rewrite.v1.md
   mt.check_short: mt_check_short.v1.md
   text.boundaries: text_boundaries.v1.md

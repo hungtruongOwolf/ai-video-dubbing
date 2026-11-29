@@ -69,10 +69,12 @@ speakers:
 translate:
   window_units: 12             # units per LLM call
   context_units: 3             # neighbouring units sent as context
-  # M14: the translator is told how long each line may run with the pauses around it, and
-  # (final profile) every short wording is checked against the full one for lost meaning
-  room_hint: true
+  # M14: (final profile) every short wording is checked against the full one for lost meaning
   check_short: true
+  # M14: tell the translator how long each line may run with the pauses around it (max_units;
+  # needs prompt mt_translate.v3.md). Off: on the drama the translator barely used it (targets
+  # over their slot on lines with room: 4 -> 7 of 48, total length 877 -> 859 syllables).
+  room_hint: false
 
 # M5: units voiced at the same time. The GPU workers batch whatever is queued (continuous
 # batching, up to each manifest's limits.max_batch), so this also bounds the TTS batch.
