@@ -147,6 +147,12 @@ def test_songs_stay_original_and_uncaptioned_answers_are_dubbed():
     assert _not_dialogue(units, cues, hs, st) == ["c", "d"]
     # no subtitles at all: a song still stays original, a background voice is dubbed
     assert _not_dialogue(units, [], {}, st) == ["c"]
+    # kept original where the source shows no subtitle: no subtitle in the dub either
+    from dub.core.pipeline import _without_subtitle
+
+    assert _without_subtitle(["c", "d"], units, cues, hs) == {"c", "d"}
+    assert _without_subtitle(["a"], units, cues, hs) == set()  # its cue stays
+    assert _without_subtitle(["c"], units, [], {}) == set()  # no burned-in subtitles read
 
 
 def test_laughs_and_cries_are_not_dubbed():

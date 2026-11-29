@@ -401,6 +401,7 @@ async def run_job(
     }
     auto = [uid for uid in auto + cries if uid not in ue.dub_forced]
     ue.original.update(auto)
+    unsubtitled = _without_subtitle(auto, voiced, spec.hardsubs, hardsub_stats)
     if cries:
         speaker_stats["interjections_original"] = len(cries)
     if hardsub_stats or speaker_stats.get("applied") or cries:
@@ -1467,6 +1468,7 @@ async def run_job(
             for p in placements
             if p.unit_id not in cries_set  # a cry kept as it is needs no subtitle
             and p.unit_id not in lost  # nor a line nobody could translate
+            and p.unit_id not in unsubtitled  # nor one the source left without a subtitle
         ]
     else:
         await checking
@@ -1821,6 +1823,17 @@ def _unsure_units(units: list[Unit], spans: list[tuple[int, int]]) -> set[str]:
             if ov > 0.5 * max(1, e0 - s0):
                 out.add(u.id)
     return out
+
+
+def _without_subtitle(
+    kept: list[str], units: list[Unit], cues: list[HardsubCue], hardsub_stats: dict[str, Any]
+) -> set[str]:
+    """Lines kept in the original audio that the burned-in subtitles leave out: the dub gives
+    them no subtitle either. Whisper heard "by bwd6" in a gap of the 38-minute drama; kept as
+    background, it still showed its translation, "bi bi đê bê", for a second."""
+    if not hardsub_stats:
+        return set()
+    return set(kept) & set(hardsub_ops.uncaptioned(units, cues, hardsub_stats["hardsub_coverage"]))
 
 
 def _not_dialogue(
