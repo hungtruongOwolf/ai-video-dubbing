@@ -27,6 +27,15 @@ def test_a_candidate_must_sound_vietnamese_say_its_words_and_stay_its_speaker():
     assert check(_c(gender="female"), "S2", "male", "vi", 0.98, 0.1) == ["heard female"]
 
 
+def test_a_candidate_barely_closer_to_its_speaker_than_to_another_is_not_kept():
+    # S10 of the drama passed by 0.002-0.017 and its lines drifted to S5 and S4
+    c = _c(closest="S10", gender="female")
+    c.margin = 0.005
+    assert check(c, "S10", "female", "vi", 0.98, 0.1, 0.02) == ["margin 0.005"]
+    c.margin = 0.045
+    assert check(c, "S10", "female", "vi", 0.98, 0.1, 0.02) == []
+
+
 def test_what_was_not_measured_does_not_fail_a_candidate():
     # no language ID (an ASR that forces its language), one speaker, no gender either side
     c = _c(p=None, closest=None, gender="unknown")

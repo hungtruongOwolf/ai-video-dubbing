@@ -287,11 +287,12 @@ class VoiceCfg(Cfg):
     # Engines with caps.ref_accent voice every line from a reference in the target language,
     # in the actor's own cloned voice: the langpack's `self_ref` sentences voiced from the
     # actor's clip, those that pass the checks (language >= self_ref_lid_min, CER <=
-    # self_ref_cer_max, closest to their own speaker, gender as cast), the best `self_ref_keep`
-    # joined (dub.ops.self_ref; docs/accent-references.md)
+    # self_ref_cer_max, closest to their own speaker by self_ref_margin_min, gender as cast),
+    # the `self_ref_keep` closest to the actor joined (dub.ops.self_ref; accent-references.md)
     self_ref: bool = False
     self_ref_lid_min: float = 0.98
     self_ref_cer_max: float = 0.1
+    self_ref_margin_min: float = 0.02
     self_ref_keep: int = 2
 
 

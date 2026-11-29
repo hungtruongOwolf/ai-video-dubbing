@@ -2557,7 +2557,8 @@ async def _self_refs(
         cs = cands[j]
         for c in cs:
             c.failed = selfref_ops.check(c, ref.speaker, genders.get(ref.speaker, "unknown"),
-                                         tgt, vc.self_ref_lid_min, vc.self_ref_cer_max)  # fmt: skip
+                                         tgt, vc.self_ref_lid_min, vc.self_ref_cer_max,
+                                         vc.self_ref_margin_min)  # fmt: skip
         kept = selfref_ops.pick(cs, vc.self_ref_keep)
         main = ref.audio_key in main_keys
         row: dict[str, Any] = {

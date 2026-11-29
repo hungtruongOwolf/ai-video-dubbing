@@ -72,6 +72,7 @@ voice:
   self_ref: false
   self_ref_lid_min: 0.98
   self_ref_cer_max: 0.1
+  self_ref_margin_min: 0.02    # ...closer to its own speaker than to the next by this (ECAPA cos)
   self_ref_keep: 2
 
 # Who says each line: the LLM reads the script this many times (concurrently) and each line
