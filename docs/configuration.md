@@ -198,6 +198,11 @@ dub run VIDEO --to vi --remote --param dub.voice.audition=4      # a dub.yaml se
 voice:
   audition: 1                  # reference clips tried per speaker (1 = off; M7 measured no gain)
   audition_cer_slack: 0.05     # intelligible: back-check CER within this of the best clip
+  self_ref: true               # a Vietnamese reference in each actor's own voice (OmniVoice)
+  self_ref_lid_min: 0.98       # ...from sentences Whisper hears as Vietnamese at least this sure
+  self_ref_cer_max: 0.1        # ...that say their words
+  self_ref_margin_min: 0.02    # ...closer to their own speaker than to the next by this
+  self_ref_keep: 2             # ...this many joined (~5 s)
 mix:
   match_level: true            # each line at the level of the original line
   level_max_dev_db: 10.0       # original level, at most this far from the speaker's median
@@ -209,6 +214,16 @@ mix:
   intelligible, the one whose takes sound closest to the speaker (embedding similarity) is
   kept. The same takes measure the silence an exact-duration engine adds inside the length
   it is asked for; every later request for that voice is lengthened by it.
+- **Self-references** (`voice.self_ref`): OmniVoice clones by continuing its prompt, so a
+  Chinese reference gives Vietnamese with a Chinese accent, the more so the longer it is.
+  While the script is translated, each clip a line is voiced from (each speaker's reference
+  and the delivery clips of M12) says the langpack's eight `self_ref` sentences; those heard
+  as Vietnamese, saying their words, closest to their own speaker by `self_ref_margin_min`
+  and with the cast gender are kept, and the two closest to the actor, joined, become the
+  clip's Vietnamese reference. A clip with none keeps its own (a delivery clip: its speaker's).
+  Only engines with `caps.ref_accent` use them (VieNeu does not copy the language). The job
+  writes `self_refs.json` (every candidate and its checks) and `metrics.self_refs`.
+  See `docs/accent-references.md`.
 - **Level**: OmniVoice returns every line at about its reference clip's level. Each line
   gets the gain that brings it to the level of the original line in the separated vocals
   (`ops/level.py`).

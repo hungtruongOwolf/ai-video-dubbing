@@ -56,5 +56,69 @@ The confusions are the two mothers (S4 heard closer to S7: 2 takes of 20 with th
 with the self-reference) and once S5 -> S10; the two young women S1 and S5 were never confused
 with a self-reference.
 
-Not done yet: a reference choice in the pipeline (short clips or self-references, also for the
-delivery-matched clips of M12) and its A/B on the whole drama.
+## In the pipeline: `voice.self_ref`
+
+`dub.ops.self_ref` and `_self_refs` in the pipeline (on by default, `configs/dub.yaml`). While
+the script is translated, every clip a line is voiced from (each speaker's reference, and the
+delivery clips of M12) says the langpack's eight `self_ref` sentences. A sentence is kept when
+Whisper hears it as Vietnamese (p >= 0.98), the back-check hears its words (CER <= 0.1), its
+voice is closer to its own speaker's centroid than to any other by 0.02, and the voice
+classifier hears the cast sheet's gender. The two kept sentences closest to the actor, joined
+(4.4-5.4 s), become the clip's reference with their Vietnamese text. A speaker's clip without
+one is used as it is; a delivery clip without one is voiced as its speaker's reference. Only
+engines with `caps.ref_accent` (OmniVoice) use them. The job writes `self_refs.json` (every
+candidate and its checks) and `metrics.self_refs`.
+
+A/B on the whole drama (`experiments/self_ref_ab.py`, DNSMOS on the laptop): two final-profile
+jobs with the same translations (every LLM call from the cache), measured on the 484 dubbed
+clips that went into each dub:
+
+| | Chinese references (before) | Vietnamese self-references |
+|---|---:|---:|
+| p(vi), lines of 1.5 s or more (246) | 0.913 | 0.982 |
+| ... of them with p(vi) < 0.9 | 32 (13%) | 5 (2%) |
+| any line heard as another language | 87 | 62 |
+| back-check CER (mean) | 0.025 | 0.015 |
+| lines failing the QA gate | 16 | 5 |
+| voice similarity to the actor (sim_ratio, mean) | 0.895 | 0.857 |
+| ... p10 of the job | 0.722 | 0.674 |
+| closest of the 11 speakers is its own | 88% | 89% |
+| gender heard as cast | 93% | 93% |
+| DNSMOS OVRL / SIG / BAK | 2.831 / 3.313 / 3.625 | 2.856 / 3.308 / 3.680 |
+| pitch follows the source (f0 corr) | 0.093 | 0.169 |
+| emotion follows the source (cos / label match) | 0.140 / 0.133 | 0.114 / 0.157 |
+| lines starting more than 50 ms off their slot | 18 | 27 |
+| lines read slower than `timing.min_rate` 0.8 (under 0.75) | 32 (8) | 43 (13) |
+
+Per speaker, lines of 1.5 s or more, before -> after:
+
+| Speaker | Lines | p(vi) | p(vi) < 0.9 | similarity |
+|---|---:|---|---|---|
+| S2 | 60 | 0.923 -> 0.987 | 10% -> 2% | 0.950 -> 0.889 |
+| S5 | 53 | 0.927 -> 0.996 | 11% -> 0% | 0.893 -> 0.889 |
+| S1 | 34 | 0.950 -> 0.999 | 6% -> 0% | 0.950 -> 0.885 |
+| S4 | 20 | 0.866 -> 0.998 | 30% -> 0% | 0.964 -> 0.887 |
+| S10 | 14 | 0.793 -> 0.791 | 29% -> 29% | 0.761 -> 0.787 |
+| S7 | 9 | 0.977 -> 0.998 | 11% -> 0% | 0.765 -> 0.795 |
+
+S10 has no self-reference: its voice is close to S5's and S4's, and no sentence was closer to
+it than to them by 0.02. Lines under 1.5 s are left out of the p(vi) rows: Whisper's language
+ID is unreliable there (p(vi) 0.673 before, 0.721 after; the QA gate's `lid_min_ms` is 1500).
+
+The design came from two earlier A/B runs of the same jobs:
+1. Four sentences, the two most Vietnamese kept, the silence pad calibrated again on the
+   self-reference, and the speaker's shortest clean clip when no sentence passed: p(vi) 0.992,
+   but similarity 0.810 (S2 and S4 had one passing sentence each, 2.3-2.7 s references), S2's
+   pad went 135 -> 600 ms and OmniVoice filled it with speech (80 lines slower than 0.8, onset
+   p95 100 ms), and S10's shortest clip made it closest to itself on 12% of its lines (56%).
+2. Eight sentences, the closest to the actor kept, the pad calibrated on the speaker's clip
+   kept, no short-clip fallback: similarity 0.848, slow lines 43; S10's references passed by
+   0.002-0.017 and its lines were heard closest to S10 17% of the time (61% before). Hence the
+   0.02 margin.
+
+Building them (60 clips x 8 sentences, each checked) took 3.3-3.9 min on the RTX PRO 4500 with
+the translation cached; in a fresh run they are built while the LLM translates.
+
+Not done: the remaining slow lines are S2's (6 -> 25 under 0.8, mostly 0.77-0.80, most with
+the actor's pauses put in): its pad, calibrated on the Chinese clip, is too long for its
+self-reference. A blind listening test of the two dubs.

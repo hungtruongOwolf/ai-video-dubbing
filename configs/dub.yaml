@@ -68,8 +68,10 @@ voice:
   # Engines whose clone copies the reference's language (OmniVoice) voice every line from a
   # Vietnamese reference in the actor's own voice: the langpack's self_ref sentences voiced
   # from the actor's clip, kept when they sound Vietnamese, say their words, stay closest to
-  # their own speaker and keep the cast gender; the best two joined (docs/accent-references.md)
-  self_ref: false
+  # their own speaker and keep the cast gender; the two closest to the actor joined. A/B on the
+  # 38-minute drama: lines heard as Vietnamese p(vi) 0.913 -> 0.982 (>= 1.5 s), QA failures
+  # 16 -> 5, likeness to the actor 0.895 -> 0.857 (docs/accent-references.md)
+  self_ref: true
   self_ref_lid_min: 0.98
   self_ref_cer_max: 0.1
   self_ref_margin_min: 0.02    # ...closer to its own speaker than to the next by this (ECAPA cos)
