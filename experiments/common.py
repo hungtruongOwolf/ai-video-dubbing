@@ -7,6 +7,7 @@ across languages.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import unicodedata
@@ -130,19 +131,26 @@ def joiner_for(lang: str) -> str:
 # ---------------------------------------------------------------- pod workers
 
 
+@functools.cache
+def _config():
+    """The configuration, read once (0.23 s a read: 2600 worker calls spent 10 minutes on it)."""
+    from dub.core.config import load_config
+
+    return load_config()
+
+
 def worker_url(env: str) -> str:
     """URL of a worker started by dubd (ports as EnvManager assigns them)."""
-    from dub.core.config import load_config
     from dub.pod.envs import worker_ports
 
-    return f"http://127.0.0.1:{worker_ports(load_config())[env][1]}"
+    return f"http://127.0.0.1:{worker_ports(_config())[env][1]}"
 
 
 def run_worker(env: str, provider: str, op: str, request: dict, params: dict | None = None):
-    from dub.core.config import load_config, worker_of
+    from dub.core.config import worker_of
     from dub.worker.protocol import post_json
 
-    cfg = load_config()
+    cfg = _config()
     env = worker_of(cfg.providers[provider]) or env  # a provider may have its own worker
     body = {
         "provider": provider,
