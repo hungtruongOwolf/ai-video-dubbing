@@ -44,6 +44,10 @@ def test_exact_target_stays_inside_safe_ratio():
     assert exact_target_ms(1000, 1000, (0.92, 1.08)) == 1000
     assert exact_target_ms(500, 1000, (0.92, 1.08)) == round(1000 / 1.08)
     assert exact_target_ms(5000, 1000, (0.92, 1.08)) == round(1000 / 0.92)
+    # never slower than min_rate x the average rate: a short line planned 1.6x longer (1600 ms
+    # for 1000 at the average rate) asks for 1250 ms, not the 1882 ms its slot would take
+    assert exact_target_ms(3000, 1600, (0.85, 1.10), 1000, 0.8) == 1250
+    assert exact_target_ms(1100, 1000, (0.85, 1.10), 1000, 0.8) == 1100  # within: unchanged
 
 
 def far(nat=1000, slot=1000, gap=2000, same=False):

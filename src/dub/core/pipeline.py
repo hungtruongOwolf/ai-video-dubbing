@@ -740,7 +740,8 @@ async def run_job(
             voice_key=ref.audio_key if ref else None,
             voice_text=unicodedata.normalize("NFC", ref.text) if ref and ref.text else None,
             # the voice's own silence comes on top, so its speech fills the planned length
-            target_ms=exact_target_ms(u.slot_ms, pred, t.safe_ratio) + tts_pad.get(u.speaker, 0)
+            target_ms=exact_target_ms(u.slot_ms, pred, t.safe_ratio, linear(text), t.min_rate)
+            + tts_pad.get(u.speaker, 0)
             if exact
             else None,
         )
@@ -761,7 +762,9 @@ async def run_job(
         """The fit of an exact-duration take, known before synthesis: its length is planned."""
         return fit_unit(
             slot_start=u.start_ms, slot_end=u.end_ms, natural_ms=pred,
-            clip_ms=exact_target_ms(u.slot_ms, pred, t.safe_ratio), prev=prev, next_=nxt, t=t,
+            clip_ms=exact_target_ms(u.slot_ms, pred, t.safe_ratio,
+                                    linear(text) if text else None, t.min_rate),
+            prev=prev, next_=nxt, t=t,
             media_end_ms=media.duration_ms, rate_ref_ms=linear(text) if text else None,
         )  # fmt: skip
 
@@ -1005,7 +1008,7 @@ async def run_job(
             backchecks.append(asyncio.create_task(backcheck(p)))
         return p
 
-    engine = media_ops.stretch_engine()
+    engine = "atempo" if t.stretch_engine == "atempo" else media_ops.stretch_engine()
     if not spec.subs_only:
         stage(f"[6/7] voicing and fitting {len(units)} units")
         sem = asyncio.Semaphore(cfg.dub.throughput.units_in_flight)

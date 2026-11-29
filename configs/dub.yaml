@@ -13,6 +13,10 @@ profiles:
 timing:
   variant_window: 0.08         # a variant predicted within ±8% of the slot "fits"
   safe_ratio: [0.85, 1.10]     # E3: exact engine at 0.85x-1.10x of the natural rate (CER rises beyond 1.1x)
+  min_rate: 0.8                # never ask an exact engine to read slower than 0.8x the average rate
+  # time stretch: atempo (WSOLA). rubberband (transients=smooth) lowered DNSMOS OVRL by 0.40-0.56
+  # on 80 lines of a drama (robotic, noisy); atempo did not
+  stretch_engine: atempo
   rate_p95: 1.10               # above this speed-up: rewrite (final) or flag "fast"
   rate_cap: 1.20               # hard ceiling: beyond it the unit is flagged "overflow"
   early_start_ms: 200

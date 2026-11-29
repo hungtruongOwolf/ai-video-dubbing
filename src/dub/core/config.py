@@ -168,6 +168,12 @@ class Profile(Cfg):
 class TimingCfg(Cfg):
     variant_window: float = 0.08  # a variant predicted within ±8% of the slot "fits"
     safe_ratio: tuple[float, float] = (0.85, 1.10)  # how far an exact engine may be squeezed (E3)
+    # the slowest an exact engine is asked to read a line, against the average rate
+    min_rate: float = 0.8
+    # time stretch of the voice: "atempo" (WSOLA) or "rubberband" (when ffmpeg has it). On 80
+    # lines of the 38-minute drama, DNSMOS OVRL fell 0.40 (0.87x) and 0.56 (1.15x) with
+    # rubberband (pitchq=quality, transients=smooth); atempo did not lower it
+    stretch_engine: str = "atempo"
     rate_p95: float = 1.10  # faster than this => try a rewrite (if the profile allows)
     rate_cap: float = 1.20  # hard ceiling; beyond it the unit is flagged "overflow"
     early_start_ms: int = 200  # max early start
