@@ -33,3 +33,6 @@ interjections: '(?:ha+|hi+|hì+|he+|hê+|há+|ô+|ồ+|ố+|ôi+|ối+|a+|à+|á
 final_particles:
   - [à, ư, hả, hở, á, hử]
   - [nhé, nha, nhá]
+# Tones that rise at the end of a syllable: sắc, hỏi, ngã (combining marks). A statement ending
+# in another tone (ngang, huyền, nặng) must not rise at its end (QA gate, qa.end_rise_max_st).
+rising_tone_marks: ["\u0301", "\u0309", "\u0303"]

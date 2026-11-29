@@ -39,6 +39,7 @@ qa:
   lid_min_ms: 1500             # ...when it is long enough for language identification
   voice_min_ms: 1200           # shorter takes are not judged on voice
   tail_min: 0.6                # share of the line's last quarter the ASR heard (truncation)
+  end_rise_max_st: 2.0        # a statement may rise this much at its end (semitones; 0 = no check)
 
 mix:
   bed_gain_db: 0.0

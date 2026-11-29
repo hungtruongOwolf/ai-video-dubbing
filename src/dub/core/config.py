@@ -133,6 +133,10 @@ class Langpack(Cfg):
     # meaning or of mouth shape ("Nó ăn được à?" heard as "nó ăn được hả"): a line ending in
     # one that is heard ending in another of its group is not misheard (dub.ops.qa).
     final_particles: list[list[str]] = Field(default_factory=list)
+    # Combining tone marks of a syllable that rises (vi: sắc, hỏi, ngã). Set, the QA gate
+    # checks that a statement ending in any other syllable does not rise at its end
+    # (qa.end_rise_max_st); unset, no such check ([] checks every statement).
+    rising_tone_marks: list[str] | None = None
 
     def is_interjection(self, text: str) -> bool:
         if not self.interjections:
@@ -203,6 +207,9 @@ class QaCfg(Cfg):
     lid_min_ms: int = 1500
     voice_min_ms: int = 1200  # shorter takes are not judged on voice
     tail_min: float = 0.6  # share of the line's last quarter that the ASR heard
+    # semitones a statement may rise over its last 300 ms (langpacks with rising_tone_marks);
+    # 0 = no check
+    end_rise_max_st: float = 2.0
 
 
 class MixCfg(Cfg):

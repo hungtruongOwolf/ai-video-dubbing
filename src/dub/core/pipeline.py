@@ -45,6 +45,7 @@ from dub.contracts.v1 import (
     EmbedReq,
     EmotionReq,
     Emotions,
+    EndRise,
     HardsubCue,
     HardsubFix,
     HardsubReq,
@@ -106,6 +107,7 @@ from dub.ops import diarize as diar_ops
 from dub.ops import edits as edits_ops
 from dub.ops import emotion as emotion_ops
 from dub.ops import hardsubs as hardsub_ops
+from dub.ops import intonation as intonation_ops
 from dub.ops import level as level_ops
 from dub.ops import media as media_ops
 from dub.ops import mix as mix_ops
@@ -582,6 +584,7 @@ async def run_job(
         other_margin=q.other_margin,
         twin_sim=q.twin_sim,
         voice_min_ms=q.voice_min_ms,
+        end_rise_max=q.end_rise_max_st,
     )
 
     accent_note: list[str] = []  # logged once: why the accent retry could not run
@@ -677,7 +680,17 @@ async def run_job(
                 log(f"      accent check skipped for {u.id}: {str(e)[:120]}")
                 return None
 
-        check, vec, lid = await asyncio.gather(backcheck(), embed(), language())
+        async def rise() -> float | None:
+            """A statement that should not rise at its end: how much it does."""
+            if not (limits.end_rise_max and qa_ops.level_statement(text, tgt_lp.rising_tone_marks)):
+                return None
+            r: EndRise = await cx.local(
+                "audio.end_rise", intonation_ops.end_rise, AudioReq(audio_key=clip16.audio_key),
+                EndRise, subject=u.id,
+            )  # fmt: skip
+            return r.rise_st
+
+        check, vec, lid, end = await asyncio.gather(backcheck(), embed(), language(), rise())
         # what a clip this short can hold (Whisper invents text on sub-second clips)
         heard = qa_ops.plausible(check.words, clip16.dur_ms, text, tgt_lp.speech_unit,
                                  tgt_lp.joiner)  # fmt: skip
@@ -693,6 +706,7 @@ async def run_job(
             centroids={r.speaker: r.centroid for r in refs.refs if r.centroid},
             dur_ms=clip16.dur_ms,
             particles=tgt_lp.final_particles,
+            end_rise=end,
         )
         if lid is not None and base_lang(lid.lang) == base_lang(src_lang):
             res.mark_foreign(lid.lang)
@@ -2422,6 +2436,10 @@ def speaker_metrics(diar, purity, qas, refs) -> dict[str, Any]:
         ratios = sorted(q.sim_ratio for q in qas.values() if q.sim_ratio is not None)
         m["qa_passed"] = round(sum(1 for q in qas.values() if q.passed) / len(qas), 3)
         m["qa_truncated"] = sum(1 for q in qas.values() if any("ending" in r for r in q.reasons))
+        rises = [q.end_rise for q in qas.values() if q.end_rise is not None]
+        if rises:  # statements that should not rise at their end, as voiced
+            m["end_rise_checked"] = len(rises)
+            m["end_rise_failed"] = sum(1 for q in qas.values() if q.rising)
         if ratios:
             m["voice_sim_ratio_p50"] = round(ratios[len(ratios) // 2], 3)
             m["voice_sim_ratio_p10"] = round(ratios[len(ratios) // 10], 3)

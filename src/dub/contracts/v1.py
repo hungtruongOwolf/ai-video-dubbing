@@ -628,6 +628,12 @@ class AudioReq(Model):
     audio_key: str
 
 
+class EndRise(Model):
+    """Pitch change over the last 300 ms of voice of a take (dub.ops.intonation)."""
+
+    rise_st: float | None = None  # semitones; None when too little of it is voiced
+
+
 class CutReq(Model):
     """[start_ms, end_ms) of a 48 kHz WAV (the original vocals of a line kept as is)."""
 
