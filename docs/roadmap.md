@@ -329,3 +329,15 @@ Write-up: [m13-emotion2vec.md](m13-emotion2vec.md).
   QA failure; emotion alone failed 3 more lines
 - [x] Emotion agreement measured in every job (`emotion_cos`, `emotion_label_match`)
 - [ ] Not done: a blind listening test of the modes, emotion in the QA gate
+
+## M14: Meaning first (done)
+
+Write-up: [m14-meaning-first.md](m14-meaning-first.md).
+
+- [x] Each line's room: its slot and its own half of the pauses around it (`timing.room_ms`)
+- [x] The full wording before the short one when it fits the room; tried at the short one's
+  measured pace
+- [x] An LLM checks every short wording for lost meaning (`mt.check_short`, final profile): on
+  the drama the three known meaning losses are gone, at the same QA, pitch and sync
+- [x] `dub up` tries the next GPU when a machine has no resources
+- [ ] Not done: lines on screen or off it (mouth visible, shot cuts), a meaning check of rewrites
