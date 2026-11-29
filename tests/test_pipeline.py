@@ -247,3 +247,39 @@ def test_merged_voices_lead_to_a_finer_diarization_once():
     assert _finer_diarization(cx(0.75), sheet(2, 1), spec) is None  # floor 0.7: once only
     hinted = JobSpec(audio_key="a", source_name="v.mp4", tgt_lang="vi", speakers_hint=6)
     assert _finer_diarization(cx(0.85), sheet(3), hinted) is None  # the user said how many
+
+
+def test_a_line_the_translator_keeps_leaving_empty_is_kept_original(demo, tmp_path, monkeypatch):
+    """The 38-minute drama failed on one line: Whisper heard "by bwd6" in a gap, and the
+    translator left it empty on every try. Its window is asked again in halves; the line
+    alone still fails, so it keeps its original audio, without a subtitle."""
+    import asyncio
+
+    from dub.core.provider_api import ProviderError
+    from dub.providers.fake import FakeMT
+
+    fast_sleep = asyncio.sleep
+    monkeypatch.setattr(asyncio, "sleep", lambda s, *a, **k: fast_sleep(min(s, 0.01), *a, **k))
+    real = FakeMT.op_mt_translate
+    asked: list[int] = []
+
+    def translate(self, req, ctx):
+        asked.append(len(req.units))
+        bad = [u.id for u in req.units if "Thank you, Lan" in u.text]
+        if bad:
+            msg = f"translation incomplete: 1 of {len(req.units)} lines missing ({bad[0]})"
+            raise ProviderError(msg, kind="bad_output", retryable=True)
+        return real(self, req, ctx)
+
+    monkeypatch.setattr(FakeMT, "op_mt_translate", translate)
+    ws = tmp_path / "ws"
+    assert run(demo, ws, "--speakers", "2") == 0
+    job = next(p for p in (ws / "jobs").iterdir() if p.is_dir())
+    m = json.loads((job / "metrics.json").read_text(encoding="utf-8"))
+    assert m["untranslated_original"] == 1
+    units = json.loads((job / "units.json").read_text(encoding="utf-8"))
+    lost = [u for u in units if "Thank you, Lan" in u["unit"]["text"]]
+    assert len(lost) == 1 and lost[0]["placement"]["variant"] == "original"
+    srt = demo.parent / "interview.dub" / "interview.vi.srt"
+    assert "Thank you, Lan" not in srt.read_text(encoding="utf-8")
+    assert 1 in asked and max(asked) > 1  # the window first, then its halves down to the line

@@ -28,12 +28,22 @@ class ProviderError(RuntimeError):
     kind: usage_limit | bad_input | unsupported | timeout | oom | unavailable | crash
     (unavailable: the worker process is down; dubd restarts it and the core waits longer)
     retryable: the same provider may succeed if asked again (the core retries twice)
+    causes: when every provider of a chain failed, the kind of each failure (the error the
+    core raises then has kind "crash")
     """
 
-    def __init__(self, message: str, *, kind: str = "crash", retryable: bool = False):
+    def __init__(
+        self,
+        message: str,
+        *,
+        kind: str = "crash",
+        retryable: bool = False,
+        causes: list[str] | None = None,
+    ):
         super().__init__(message)
         self.kind = kind
         self.retryable = retryable
+        self.causes = causes if causes is not None else [kind]
 
 
 @dataclass

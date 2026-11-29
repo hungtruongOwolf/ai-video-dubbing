@@ -241,6 +241,7 @@ class Ctx:
         trace = self.router.route(op, {**self.facts, **(facts or {})}, subject)
         self.routes.append(trace)
         errors: list[str] = []
+        causes: list[str] = []
 
         for pid in trace.chain:
             m = self.cfg.providers[pid]
@@ -261,7 +262,9 @@ class Ctx:
                 self._record(op, pid, subject, key, True, time.time(), 0.0)
                 return res_type.model_validate(cached["result"])
             try:
-                res = await self._compute(m, op, req_m, params, lane, pid, subject, key, errors)
+                res = await self._compute(
+                    m, op, req_m, params, lane, pid, subject, key, errors, causes
+                )
             finally:
                 _release(key)  # after the result is stored, or after the provider gave up
             if res is not None:
@@ -270,9 +273,10 @@ class Ctx:
         raise ProviderError(
             f"All providers failed for {op} ({subject or 'job'}): " + " | ".join(errors),
             kind="crash",
+            causes=causes,
         )
 
-    async def _compute(self, m, op, req_m, params, lane, pid, subject, key, errors):
+    async def _compute(self, m, op, req_m, params, lane, pid, subject, key, errors, causes=None):
         """Run one provider (retries, usage-limit pauses) and store the result; None when it
         failed (the error is appended to `errors`)."""
         res_type = OP_RESULT[op]
@@ -305,6 +309,8 @@ class Ctx:
                     await asyncio.sleep(wait)
                     continue
                 errors.append(f"{pid}: [{e.kind}] {e}")
+                if causes is not None:
+                    causes.append(e.kind)
                 self.log(f"[{pid}] {op} failed ({e.kind}): {e}")
                 return None
         dur_ms = (time.perf_counter() - t0) * 1000

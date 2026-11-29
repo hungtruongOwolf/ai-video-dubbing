@@ -802,10 +802,23 @@ async def run_job(
             except Exception as e:  # noqa: BLE001 - the voicing pass redoes it and reports
                 log(f"      voicing ahead of {u.id} failed: {e}")
 
+    lost: set[str] = set()  # lines the translator kept leaving empty: kept in the original audio
+
     async def translate_window(k: int, win: list[Unit], feedback: dict | None = None) -> None:
         i = k * size
-        before = base_units[max(0, i - ctx_n) : i]
-        after = base_units[i + size : i + size + ctx_n]
+        await translate_units(
+            win, base_units[max(0, i - ctx_n) : i], base_units[i + size : i + size + ctx_n],
+            feedback, f"w{k:04d}",
+        )  # fmt: skip
+
+    async def translate_units(
+        win: list[Unit], before: list[Unit], after: list[Unit], feedback: dict | None, subject: str
+    ) -> None:
+        """One window. When every try leaves lines out (the 38-minute drama: Whisper heard
+        "by bwd6" in a 520 ms gap with no subtitle, and the translator rightly left it empty,
+        three times), its two halves are asked again; a single line still left empty is kept
+        in the original audio and flagged, instead of failing the job."""
+        before, after = before[-ctx_n:] if ctx_n else [], after[:ctx_n]
         req = TranslateReq(
             src_lang=src_lang,
             tgt_lang=spec.tgt_lang,
@@ -819,7 +832,22 @@ async def run_job(
             wordless=[u.id for u in win if u.id in cries_set],
             room_ms={u.id: rooms[u.id] for u in win if u.id in rooms} if tcfg.room_hint else {},
         )
-        batch: TranslationBatch = await cx.call("mt.translate", req, subject=f"w{k:04d}")
+        try:
+            batch: TranslationBatch = await cx.call("mt.translate", req, subject=subject)
+        except ProviderError as e:
+            if "bad_output" not in e.causes:
+                raise
+            if len(win) == 1:
+                lost.add(win[0].id)
+                log(f"      {win[0].id} \"{win[0].text[:40]}\" not translated: kept in the "
+                    "original audio")  # fmt: skip
+                return
+            h = len(win) // 2
+            await asyncio.gather(
+                translate_units(win[:h], before, win[h:] + after, feedback, f"{subject}a"),
+                translate_units(win[h:], before + win[:h], after, feedback, f"{subject}b"),
+            )
+            return
         for tr in batch.items:
             translations[tr.unit_id] = tr
             u_v = voiced_by_id.get(tr.unit_id)
@@ -875,6 +903,7 @@ async def run_job(
         await asyncio.gather(*(translate_window(k, w, addr) for k, w in sorted(todo.items())))
         addr = address_issues()
     untranslated = {u.id for u in units if u.id not in translations}
+    ue.original.update(lost)
     for u in units:  # never crash on a window the LLM answered partially: flag it instead
         if u.id in untranslated:
             translations[u.id] = Translation(unit_id=u.id, short=u.text, target=u.text, long=u.text)
@@ -1437,6 +1466,7 @@ async def run_job(
             )
             for p in placements
             if p.unit_id not in cries_set  # a cry kept as it is needs no subtitle
+            and p.unit_id not in lost  # nor a line nobody could translate
         ]
     else:
         await checking
@@ -1523,6 +1553,8 @@ async def run_job(
         metrics["short_checked"] = n_short_checked
         metrics["short_flagged"] = len(short_checks)
         metrics["short_corrected"] = sum(1 for c in short_checks.values() if c["now"])
+    if lost:
+        metrics["untranslated_original"] = len(lost)
     result = JobResult(
         job_id=job_id,
         job_dir=job_dir,
