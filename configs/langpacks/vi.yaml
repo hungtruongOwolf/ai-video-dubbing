@@ -25,13 +25,18 @@ chains:
 calibration:
   - "Hôm nay trời rất đẹp, chúng ta cùng đi dạo nhé."
   - "Cảm ơn mọi người đã lắng nghe câu chuyện này."
-# Neutral sentences each voice says from its actor's clip; the two that sound most Vietnamese
-# (and pass the other checks) become its Vietnamese reference (voice.self_ref).
+# Neutral sentences each voice says from its actor's clip; of those that sound Vietnamese and
+# pass the other checks, the two closest to the actor become its Vietnamese reference
+# (voice.self_ref). Eight: with four, S2 and S4 of the drama had one passing sentence each.
 self_ref:
   - "Anh đã nói với em rồi, chuyện này không đơn giản như vậy."
   - "Mẹ vừa gọi điện, bảo cuối tuần cả nhà về ăn cơm."
   - "Em cứ nghỉ ngơi cho khỏe, mọi việc để anh lo."
   - "Hôm qua tôi về muộn vì phải ở lại làm thêm một chút."
+  - "Chiều nay em sẽ ghé qua nhà, anh nhớ đợi em nhé."
+  - "Ngày mai cả nhóm sẽ họp lúc tám giờ sáng ở văn phòng."
+  - "Chị để chìa khóa trên bàn, lúc về nhớ khóa cửa cẩn thận."
+  - "Ông ấy làm việc ở đây đã hơn mười năm rồi."
 # Laughter, cries and fillers (haha, ôi, á): such a line keeps its original audio.
 # Not ừ/vâng/dạ (yes): words to translate.
 interjections: '(?:ha+|hi+|hì+|he+|hê+|há+|ô+|ồ+|ố+|ôi+|ối+|a+|à+|á+|ơ+|ờ+|ớ+|ui+|úi+|chà+|ủa+)+'

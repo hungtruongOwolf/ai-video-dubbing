@@ -841,7 +841,7 @@ async def run_job(
                 clips.append(r)
         genders = {c.id: c.gender for c in sheet.cast.speakers}
         self_task = asyncio.create_task(
-            _self_refs(cx, refs, clips, styles, tgt_lp, spec.tgt_lang, lid_ok(), genders, log)
+            _self_refs(cx, refs, clips, tgt_lp, spec.tgt_lang, lid_ok(), genders, log)
         )
 
     async def self_refs_ready() -> None:
@@ -2422,7 +2422,6 @@ async def _audition_voices(
 
 
 SELF_REF_SEED = 11
-SELF_REF_SHORT_S = 4.0  # no self-reference: a clip this short is kept (2.8 s: p(vi) 0.986)
 
 
 @dataclass
@@ -2435,7 +2434,6 @@ async def _self_refs(
     cx: Ctx,
     refs: RefBank,
     clips: list[VoiceRef],
-    styles: list[VoiceRef],
     lp: Langpack,
     lang: str,
     lid: bool,
@@ -2447,10 +2445,10 @@ async def _self_refs(
     (dub.ops.self_ref, docs/accent-references.md): the langpack's `self_ref` sentences voiced
     from the clip, checked (language, CER, closest speaker, gender as cast), the best joined.
 
-    When no sentence passes, a speaker's reference falls back to its shortest clean clip
-    (short Chinese references carry little accent) unless the clip is short already; a
-    delivery clip falls back to what its speaker's reference became. Only for engines whose
-    clone copies the reference's language (caps.ref_accent)."""
+    When no sentence passes, a speaker's clip is used as it is (its shortest clean clip
+    instead, on the drama: S10 heard closest to itself on 12% of its lines, 56% before) and a
+    delivery clip as what its speaker's reference became. Only for engines whose clone copies
+    the reference's language (caps.ref_accent)."""
     none = SelfRefs({}, [])
     try:
         pid = cx.router.route("tts.synthesize", dict(cx.facts)).chain[0]
@@ -2554,10 +2552,6 @@ async def _self_refs(
 
     by_key: dict[str, VoiceRef] = {}
     rows: list[dict[str, Any]] = []
-    shortest: dict[str, VoiceRef] = {}
-    for st in styles:
-        if st.speaker not in shortest or st.seconds < shortest[st.speaker].seconds:
-            shortest[st.speaker] = st
     main_keys = {r.audio_key for r in refs.refs}
     for j, ref in enumerate(clips):
         cs = cands[j]
@@ -2584,12 +2578,7 @@ async def _self_refs(
             by_key[ref.audio_key] = new
             row["ref"] = new.audio_key
             row["ref_seconds"] = new.seconds
-        elif main:
-            alt = shortest.get(ref.speaker)
-            if ref.seconds > SELF_REF_SHORT_S and alt is not None and alt.seconds < ref.seconds:
-                by_key[ref.audio_key] = alt
-                row["fallback"] = alt.audio_key
-        else:
+        elif not main:
             row["fallback"] = "reference"
         rows.append(row)
     for ref in clips:  # delivery clips without one: voiced as their speaker's reference
@@ -2615,10 +2604,7 @@ async def _self_refs(
                 f"sentences ({got}), {row['ref_seconds']:.1f} s")  # fmt: skip
         else:
             why = "; ".join(sorted({w for c in cs for w in c["failed"]}))[:160]
-            log(
-                f"      voice {spk}: no {tgt} reference ({why}): "
-                + ("its shortest clean clip" if "fallback" in row else "its clip as it is")
-            )
+            log(f"      voice {spk}: no {tgt} reference ({why}): its clip as it is")
     deliv = [r for r in rows if r["kind"] == "delivery"]
     if deliv:
         log(f"      delivery clips: {sum('ref' in r for r in deliv)} of {len(deliv)} with a "

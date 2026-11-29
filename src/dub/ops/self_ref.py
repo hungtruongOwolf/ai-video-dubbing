@@ -4,11 +4,12 @@ A cross-lingual clone (OmniVoice) continues its prompt: the reference clip and i
 On the 38-minute zh drama, the longer the Chinese reference, the more Chinese its Vietnamese
 (docs/accent-references.md): Whisper's p(vi) of the lines was 0.986 from a 2.8 s clip, 0.627
 from 8.4 s (the dub's main references), 0.111 from 24 s. A Vietnamese reference does not carry
-a Chinese accent: four neutral Vietnamese sentences are voiced from the actor's clip, the ones
-that pass every check below are kept, and the best two, joined (~5 s), become the reference
-with their Vietnamese text. Lines voiced from it: p(vi) 0.997 (a native voice: 0.999), voice
-similarity to the actor 0.911 (0.936 from the short clip, 1.011 from the long one), gender as
-cast 80 of 80, the closest of the 11 speakers 95% (experiments/ref_accent.py, ref_identity.py).
+a Chinese accent: neutral Vietnamese sentences (the langpack's `self_ref`) are voiced from the
+actor's clip, the ones that pass every check below are kept, and the two closest to the actor,
+joined (~5 s), become the reference with their Vietnamese text. In the experiment, lines
+voiced from it: p(vi) 0.997 (a native voice: 0.999), voice similarity to the actor 0.911
+(0.936 from the short clip, 1.011 from the long one), gender as cast 80 of 80, the closest of
+the 11 speakers 95% (experiments/ref_accent.py, ref_identity.py).
 
 A candidate sentence is kept when:
 - it sounds like the target language (Whisper's probability, `lid_min`);
@@ -63,10 +64,11 @@ def check(
 
 
 def pick(cands: list[Candidate], keep: int) -> list[int]:
-    """The candidates to join: those that passed, the most target-language first, then the
-    closest to the speaker."""
+    """The candidates to join: of those that passed, the closest to the speaker (on the
+    drama, every line voiced from a passing candidate sounded Vietnamese: p(vi) 0.994-0.999
+    per speaker on lines of 1.5 s or more, whatever the candidate's own 0.98-1.00)."""
     ok = [i for i, c in enumerate(cands) if not c.failed]
-    ok.sort(key=lambda i: (-round(cands[i].p_lang or 0.0, 3), -(cands[i].sim or 0.0), i))
+    ok.sort(key=lambda i: (-(cands[i].sim or 0.0), -(cands[i].p_lang or 0.0), i))
     return sorted(ok[:keep])
 
 

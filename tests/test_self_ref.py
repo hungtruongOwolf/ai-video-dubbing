@@ -34,10 +34,10 @@ def test_what_was_not_measured_does_not_fail_a_candidate():
     assert check(_c(), "S2", "unknown", "vi", 0.98, 0.1) == []
 
 
-def test_the_most_vietnamese_passing_candidates_are_joined_in_their_order():
-    cands = [_c(p=0.99), _c(p=0.999, sim=0.5), _c(p=0.999, sim=0.7), _c(p=0.9999)]
+def test_the_passing_candidates_closest_to_the_actor_are_joined_in_their_order():
+    cands = [_c(p=0.99, sim=0.5), _c(p=0.999, sim=0.5), _c(p=0.985, sim=0.7), _c(sim=0.9)]
     cands[3].failed = ["closer to S7"]
-    assert pick(cands, 2) == [1, 2]  # same p(vi) to 3 places: the closer voice first
+    assert pick(cands, 2) == [1, 2]  # the closest voice, then the more Vietnamese of a tie
     assert pick(cands, 1) == [2]
     for c in cands:
         c.failed = ["CER 0.30"]
@@ -94,7 +94,7 @@ def test_lines_are_voiced_from_their_self_reference(tmp_path, monkeypatch):
     assert {r["speaker"] for r in rows if r["kind"] == "reference"} <= {
         r["speaker"] for r in refs["refs"]
     }
-    assert all(len(r["candidates"]) == 4 for r in rows)
+    assert all(len(r["candidates"]) == 8 for r in rows)
     m = json.loads((job / "metrics.json").read_text(encoding="utf-8"))["self_refs"]
     assert m["reference"]["clips"] == sum(r["kind"] == "reference" for r in rows)
 
