@@ -829,7 +829,7 @@ async def run_job(
     # Engines that copy the reference's language (OmniVoice): a reference in the target
     # language per clip, built while the script is translated (the LLM leaves the GPU free);
     # voicing waits for it.
-    self_refs = SelfRefs({}, {}, [])
+    self_refs = SelfRefs({}, [])
     self_task: asyncio.Task | None = None
     if vc.self_ref and not spec.subs_only:
         used = {r.speaker for r in refs.refs if any(u.speaker == r.speaker for u in voiced)}
@@ -857,7 +857,6 @@ async def run_job(
             self_task = None
             if isinstance(built, SelfRefs):
                 self_refs = built
-                tts_pad.update(built.pads)
             else:
                 log(f"      self-references skipped: {str(built)[:200]}")
 
@@ -1664,8 +1663,8 @@ async def run_job(
     (job_dir / "refs.json").write_text(refs.model_dump_json(indent=1), encoding="utf-8")
     if self_refs.rows:
         (job_dir / "self_refs.json").write_text(
-            json.dumps({"rows": self_refs.rows, "pads": self_refs.pads}, ensure_ascii=False,
-                       indent=1), encoding="utf-8")  # fmt: skip
+            json.dumps({"rows": self_refs.rows}, ensure_ascii=False, indent=1), encoding="utf-8"
+        )
     cx.flush_stats()
     ws.db.upsert_job(
         job_id,
@@ -2429,7 +2428,6 @@ SELF_REF_SHORT_S = 4.0  # no self-reference: a clip this short is kept (2.8 s: p
 @dataclass
 class SelfRefs:
     by_key: dict[str, VoiceRef]  # clip key -> the reference to voice from instead
-    pads: dict[str, int]  # speaker -> silence pad of its self-reference (exact engines)
     rows: list[dict[str, Any]]  # per clip: the candidates, what failed, what was used
 
 
@@ -2453,7 +2451,7 @@ async def _self_refs(
     (short Chinese references carry little accent) unless the clip is short already; a
     delivery clip falls back to what its speaker's reference became. Only for engines whose
     clone copies the reference's language (caps.ref_accent)."""
-    none = SelfRefs({}, {}, [])
+    none = SelfRefs({}, [])
     try:
         pid = cx.router.route("tts.synthesize", dict(cx.facts)).chain[0]
     except Exception:  # noqa: BLE001 - no TTS: nothing to voice from
@@ -2599,31 +2597,9 @@ async def _self_refs(
         if ref.audio_key not in by_key and ref.audio_key not in main_keys and main_ref:
             by_key[ref.audio_key] = by_key.get(main_ref.audio_key, main_ref)
 
-    # the silence an exact engine adds inside the length asked for, from the new reference
-    pads: dict[str, int] = {}
-    if exact and lp.calibration:
-
-        async def pad(spk: str, ref: VoiceRef) -> tuple[str, int]:
-            async def one(k: int, text: str) -> int:
-                req = SynthReq(
-                    unit_id=f"calibration-{spk}-{k}", text=text, lang=lang, speaker=spk, seed=0,
-                    voice_key=ref.audio_key, voice_text=ref.text,
-                    target_ms=predict_ms(text, lp.speech_unit, lp.units_per_s),
-                )  # fmt: skip
-                synth: SynthRes = await cx.call("tts.synthesize", req, subject=f"self-ref-{spk}")
-                tr: TrimRes = await cx.local(
-                    "audio.trim", media_ops.trim, TrimReq(audio_key=synth.audio_key), TrimRes,
-                    subject=f"self-ref-{spk}",
-                )  # fmt: skip
-                return tr.lead_ms + tr.tail_ms
-
-            got = await asyncio.gather(*(one(k, t) for k, t in enumerate(lp.calibration[:2])))
-            return spk, min(CALIB_MAX_PAD_MS, int(statistics.median(got)))
-
-        pads = dict(await asyncio.gather(*(
-            pad(r.speaker, by_key[r.audio_key]) for r in refs.refs if r.audio_key in by_key
-        )))  # fmt: skip
-
+    # The silence pad stays the one calibrated on the speaker's clip: calibrated again on the
+    # self-reference (two sentences), S2's went 135 -> 600 ms on the drama, and OmniVoice
+    # filled it with speech: 32 of its 159 lines read slower than timing.min_rate (4 before).
     for row in rows:
         if row["kind"] != "reference":
             continue
@@ -2636,8 +2612,7 @@ async def _self_refs(
                 for i in row["kept"]
             )
             log(f"      voice {spk}: {tgt} reference from {len(row['kept'])} of {len(cs)} "
-                f"sentences ({got}), {row['ref_seconds']:.1f} s"
-                + (f", silence pad {pads[spk]} ms" if spk in pads else ""))  # fmt: skip
+                f"sentences ({got}), {row['ref_seconds']:.1f} s")  # fmt: skip
         else:
             why = "; ".join(sorted({w for c in cs for w in c["failed"]}))[:160]
             log(
@@ -2648,7 +2623,7 @@ async def _self_refs(
     if deliv:
         log(f"      delivery clips: {sum('ref' in r for r in deliv)} of {len(deliv)} with a "
             f"{tgt} reference, the rest voiced as their speaker's")  # fmt: skip
-    return SelfRefs(by_key, pads, rows)
+    return SelfRefs(by_key, rows)
 
 
 def _self_ref_metrics(sr: SelfRefs) -> dict[str, Any]:
