@@ -45,6 +45,7 @@ from dub.contracts.v1 import (
     EmbedReq,
     EmotionReq,
     Emotions,
+    EndLevel,
     EndRise,
     HardsubCue,
     HardsubFix,
@@ -756,7 +757,13 @@ async def run_job(
         return {**unit_facts(u), "line.units": count_units(text, tgt_lp.speech_unit)}
 
     def synth_request(
-        u: Unit, text: str, pred: int, seed: int, m: ProviderManifest, take: int = 0
+        u: Unit,
+        text: str,
+        pred: int,
+        seed: int,
+        m: ProviderManifest,
+        take: int = 0,
+        longer: float = 1.0,
     ) -> SynthReq:
         # take 0 in the delivery of the line (M12); retakes and other engines in the speaker's
         # usual voice, the safe one when a take failed the QA gate
@@ -774,7 +781,10 @@ async def run_job(
             voice_key=ref.audio_key if ref else None,
             voice_text=unicodedata.normalize("NFC", ref.text) if ref and ref.text else None,
             # the voice's own silence comes on top, so its speech fills the planned length
-            target_ms=exact_len(u, pred, text) + tts_pad.get(u.speaker, 0) if exact else None,
+            # `longer`: a retake after a take that was cut off gets more time (M15)
+            target_ms=round(exact_len(u, pred, text) * longer) + tts_pad.get(u.speaker, 0)
+            if exact
+            else None,
         )
 
     def engine_exact(u: Unit) -> bool:
@@ -1193,11 +1203,11 @@ async def run_job(
                             break
                         text, variant, pred = new, "rewrite", predict_for(u, new)
 
-                async def one_take(text: str, pred: int, k: int):
+                async def one_take(text: str, pred: int, k: int, longer: float = 1.0):
                     def make_req(
                         m: ProviderManifest, text=text, pred=pred, seed=base_seed + 1000 * k
                     ) -> SynthReq:
-                        return synth_request(u, text, pred, seed, m, take=k)
+                        return synth_request(u, text, pred, seed, m, take=k, longer=longer)
 
                     take: SynthRes = await cx.call(
                         "tts.synthesize", make_req, facts=line_facts(u, text), subject=u.id
@@ -1214,6 +1224,15 @@ async def run_job(
                     if not inline_qa:
                         return (None, take, take_trim, [])
                     res, words_k = await qa_take(u, take_trim.audio_key, text)
+                    if take.exact and q.cut_end_db:
+                        # the engine filled the time it was given and the voice is still
+                        # loud at the end: cut off (the back-check often hears it all)
+                        end: EndLevel = await cx.local(
+                            "audio.end_level", media_ops.end_level,
+                            AudioReq(audio_key=take.audio_key), EndLevel, subject=u.id,
+                        )  # fmt: skip
+                        if end.db is not None and end.db > q.cut_end_db:
+                            res.mark_cut(end.db)
                     return (res, take, take_trim, words_k)
 
                 async def voice(text: str, pred: int):
@@ -1227,12 +1246,15 @@ async def run_job(
                     for k in range(1, n):
                         if any(b[0].passed for b in takes):
                             break
+                        # after a take cut off at its end, the retakes get 25% more time
+                        cut = any(b[0] is not None and b[0].cut for b in takes)
+                        longer = 1.25 if cut else 1.0
                         if cfg.dub.throughput.parallel_retakes:
                             takes += await asyncio.gather(
-                                *(one_take(text, pred, j) for j in range(k, n))
+                                *(one_take(text, pred, j, longer) for j in range(k, n))
                             )
                             break
-                        takes.append(await one_take(text, pred, k))
+                        takes.append(await one_take(text, pred, k, longer))
                     passing = [b for b in takes if b[0] is not None and b[0].passed]
                     best = passing[0] if passing else takes[0]
                     if not passing:
@@ -1457,6 +1479,18 @@ async def run_job(
                     subject=u.id,
                 )  # fmt: skip
             flags = list(fit.flags) + (["untranslated"] if u.id in untranslated else [])
+            # the voice as placed: its speed against the engine's own reading, and its end
+            tempo = fit.stretch
+            if pieces:
+                s0, s1, o0, o1 = pieces[0]
+                tempo *= (s1 - s0) / max(1, o1 - o0)
+            if q.cut_end_db:
+                end_p: EndLevel = await cx.local(
+                    "audio.end_level", media_ops.end_level,
+                    AudioReq(audio_key=stretched.audio_key), EndLevel, subject=u.id,
+                )  # fmt: skip
+                if end_p.db is not None and end_p.db > q.cut_end_db:
+                    flags.append("cut_off")
             if u.id in addr:
                 flags.append("address")
             if qa is not None and not qa.passed:
@@ -1478,6 +1512,7 @@ async def run_job(
                 rewrites=rewrites,
                 flags=flags,
                 audio_key=stretched.audio_key,
+                tempo=round(tempo, 3),
             )
 
         placements = list(await asyncio.gather(*(dub_and_check(i) for i in range(len(units)))))
@@ -2808,6 +2843,14 @@ def sync_metrics(
         m["speedup_p95"] = round(_pct(rates, 0.95), 3)
         m["speedup_max"] = round(max(rates), 3)
         m["overflow"] = sum(1 for p in placements if "overflow" in p.flags)
+        # M15: the voice as heard: lines cut off at their end, and lines played faster or
+        # slower than the engine read them by more than timing.phrase_rate allows
+        m["cut_off"] = sum(1 for p in placements if "cut_off" in p.flags)
+        tempos = [p.tempo for p in placements if p.tempo is not None]
+        if tempos:
+            m["tempo_over_1_1"] = sum(1 for x in tempos if x > 1.1 + 1e-3)
+            m["tempo_under_0_9"] = sum(1 for x in tempos if x < 0.9 - 1e-3)
+            m["tempo_max"] = round(max(tempos), 3)
         # How fast the dub really speaks (units per second of placed voice), against the
         # language's natural rate: the speed-up above compares with a prediction, this does not.
         spoken = [

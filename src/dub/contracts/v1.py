@@ -586,6 +586,9 @@ class Placement(Model):
     flags: list[str] = Field(default_factory=list)
     audio_key: str | None = None  # time-stretched clip, ready to mix
     gain_db: float = 0.0  # applied in the mix: the line follows the original's level
+    # how much faster than the engine's own reading the voice plays (the fit's stretch times
+    # the re-timing's rate); None for lines kept in the original audio
+    tempo: float | None = None
 
 
 class LineLevelReq(Model):
@@ -686,6 +689,14 @@ class TrimReq(Model):
 
     audio_key: str
     pad_ms: int = 20  # air kept on each side
+
+
+class EndLevel(Model):
+    """How loud a clip still is in its last 30 ms, in dB under its loudest 10 ms (dub.ops.media
+    .end_level): a take whose voice is still loud there was cut off (the engine ran out of the
+    time it was asked to fill)."""
+
+    db: float | None = None  # None: silent clip
 
 
 class TrimRes(Model):

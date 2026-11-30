@@ -21,6 +21,7 @@ from dub.contracts.v1 import (
     CutReq,
     DecodeReq,
     EncodeReq,
+    EndLevel,
     MediaInfo,
     StretchReq,
     TrimReq,
@@ -221,6 +222,28 @@ def voice_edges(mono: np.ndarray, sr: int) -> tuple[int, int] | None:
     if on.size == 0:
         return None
     return int(on[0] * hop), int(min(len(mono), (on[-1] + 1) * hop))
+
+
+END_MS = 30  # the end of a clip judged by end_level
+
+
+def end_level(req: AudioReq, cas: CAS) -> EndLevel:
+    """How loud the last 30 ms of a clip are, in dB under its loudest 10 ms frame. A voice
+    that ends on its own fades out (40 dB and more under its peak, then the engine's silence);
+    a take cut off by the length it was asked for ends at full voice: 0-3 dB on the drama's
+    "Giờ sao rồi?" and "Em không cần", whose back-check still heard every word (M15)."""
+    audio, sr = read_wav(cas.path(req.audio_key))
+    mono = audio.mean(axis=1) if audio.ndim > 1 else audio
+    hop = max(1, sr * TRIM_FRAME_MS // 1000)
+    n = len(mono) // hop
+    if n < 4:
+        return EndLevel(db=None)
+    frames = mono[: n * hop].reshape(n, hop).astype(np.float64)
+    db = 20 * np.log10(np.sqrt((frames**2).mean(axis=1)) + 1e-9)
+    if db.max() < TRIM_FLOOR_DB:
+        return EndLevel(db=None)
+    k = max(1, END_MS // TRIM_FRAME_MS)
+    return EndLevel(db=round(float(db[-k:].max() - db.max()), 1))
 
 
 def trim(req: TrimReq, cas: CAS) -> TrimRes:

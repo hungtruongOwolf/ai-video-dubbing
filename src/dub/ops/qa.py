@@ -54,6 +54,12 @@ class QaResult:
     foreign: bool = False  # heard as the source language (an accent heard as foreign)
     end_rise: float | None = None  # semitones over its last 300 ms (statements only)
     rising: bool = False  # a statement that rises at its end
+    cut: bool = False  # the voice is still loud at the very end of the take (cut off)
+
+    def mark_cut(self, db: float) -> None:
+        self.cut = True
+        self.passed = False
+        self.reasons.append(f"cut off at the end ({db:+.0f} dB in its last 30 ms)")
 
     def mark_foreign(self, lang: str) -> None:
         self.foreign = True
@@ -70,6 +76,7 @@ class QaResult:
             + 0.5 * self.tail
             - (0.5 if self.foreign else 0.0)
             - (0.3 if self.rising else 0.0)
+            - (0.6 if self.cut else 0.0)
         )
 
     def as_dict(self) -> dict:

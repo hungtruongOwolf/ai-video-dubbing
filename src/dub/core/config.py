@@ -208,6 +208,10 @@ class TimingCfg(Cfg):
 
 class QaCfg(Cfg):
     cer_max: float = 0.15  # back-check character error rate
+    # M15: an exact engine's take whose last 30 ms are within this many dB of its loudest
+    # frame was cut off (dub.ops.media.end_level): it fails, and the retakes get 25% more
+    # time; 0 = off
+    cut_end_db: float = -20.0
     sim_ratio_min: float = 0.5  # voice similarity / the speaker's own similarity
     other_margin: float = 0.05  # fail when another speaker's centroid is closer by this much
     twin_sim: float = 0.8  # ...unless the two centroids are this close (similar voices)
