@@ -39,6 +39,7 @@ ARMS = {  # arm -> (worker env, provider, length asked)
     "khanh": ("tts", "khanhtts_omnivoice", True),
     "f5": ("f5", "f5_vi_vivoice", True),
     "f5_free": ("f5", "f5_vi_vivoice", False),
+    "gomni": ("tts", "g_omnivoice", True),  # gated: only with --arms ...,gomni and HF_TOKEN
 }
 LEAD_MS = 250  # OmniVoice leaves ~250-340 ms of silence inside the length it is asked for
 SEED = 1
@@ -68,7 +69,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--job", type=Path, required=True)
     ap.add_argument("--lines", type=int, default=48)
-    ap.add_argument("--arms", default=",".join(ARMS))
+    ap.add_argument("--arms", default="omni,khanh,f5,f5_free")
     ap.add_argument("--threads", type=int, default=8)
     ap.add_argument("--out", default="tts_ab.json")
     a = ap.parse_args()

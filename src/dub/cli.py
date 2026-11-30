@@ -218,6 +218,11 @@ def build_parser() -> argparse.ArgumentParser:
     xp.add_argument("--fetch", action="append", default=[],
                     help="a file it writes, relative to DUB_EXP_DATA (repeatable)")  # fmt: skip
     xp.add_argument("--out", type=Path, default=None, help="default: <workspace>/exp")
+    xp.add_argument(
+        "--candidates",
+        action="store_true",
+        help="a pod with the candidate engines' envs (dub up --candidates)",
+    )
     _common(xp)
 
     bl = sub.add_parser("billing", help="what the Runpod account spent, per day")
@@ -234,6 +239,11 @@ def build_parser() -> argparse.ArgumentParser:
     su.add_argument("--data-center", default=None, help="for --create-volume, e.g. EU-RO-1")
     su.add_argument("--size-gb", type=int, default=50)
     su.add_argument("--claude-token-stdin", action="store_true")
+    su.add_argument(
+        "--hf-token-stdin",
+        action="store_true",
+        help="a Hugging Face read token (gated models) as a Runpod secret",
+    )
     _common(su)
 
     rv = sub.add_parser("review", help="open the review page: listen, fix lines, re-render")
@@ -246,6 +256,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     up = sub.add_parser("up", help="rent the GPU pod and wait until the models are loaded")
     up.add_argument("--gpu", default=None, help='GPU type id, e.g. "NVIDIA A40"')
+    up.add_argument("--candidates", action="store_true",
+                    help="also install and start the candidate engines' own envs")  # fmt: skip
     _common(up)
     dn = sub.add_parser("down", help="terminate the GPU pod (the volume and cache stay)")
     _common(dn)
@@ -657,8 +669,9 @@ def cmd_exp(a) -> int:
     cfg_dir = a.config_dir or default_config_dir()
     ws_root = a.workspace.resolve()
     try:
-        state = remote.pod_up(remote.PodConfig.load(cfg_dir), ws_root, cfg_dir.parent,
-                              until="ready")  # fmt: skip
+        pod_cfg = remote.PodConfig.load(cfg_dir)
+        pod_cfg.candidates = pod_cfg.candidates or a.candidates
+        state = remote.pod_up(pod_cfg, ws_root, cfg_dir.parent, until="ready")
         api = remote.Runpod(remote.runpod_key())
         code, _ = exp.run(api, state.pod_id, remote.Dubd(state.url, state.token), a.script,
                           a.args, a.fetch, (a.out or ws_root / "exp").resolve())  # fmt: skip
@@ -696,6 +709,11 @@ def cmd_setup(a) -> int:
         import getpass
 
         token = getpass.getpass("token from `claude setup-token` (not shown): ").strip() or None
+    hf_token = None
+    if a.hf_token_stdin:
+        import getpass
+
+        hf_token = getpass.getpass("Hugging Face read token (not shown): ").strip() or None
     pod_cfg = remote.PodConfig.load(cfg_dir)
     try:
         api = remote.Runpod(remote.runpod_key())
@@ -706,7 +724,8 @@ def cmd_setup(a) -> int:
     if api is not None:
         su.account(report, api, repo_root, pod_cfg.claude_secret or "claude_code_oauth_token",
                    create_volume=a.create_volume, data_center=a.data_center,
-                   size_gb=a.size_gb, claude_token=token)  # fmt: skip
+                   size_gb=a.size_gb, claude_token=token, hf_secret=pod_cfg.hf_secret,
+                   hf_token=hf_token)  # fmt: skip
     print("\n".join(report.lines()))
     if report.ok:
         print(
@@ -737,9 +756,11 @@ def cmd_up(a) -> int:
     from dub import remote
 
     cfg_dir = a.config_dir or default_config_dir()
+    pod_cfg = remote.PodConfig.load(cfg_dir)
+    pod_cfg.candidates = pod_cfg.candidates or a.candidates
     try:
         remote.pod_up(
-            remote.PodConfig.load(cfg_dir),
+            pod_cfg,
             a.workspace.resolve(),
             cfg_dir.parent,
             gpus=[a.gpu] if a.gpu else None,

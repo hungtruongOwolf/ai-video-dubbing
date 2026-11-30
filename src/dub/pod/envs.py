@@ -44,6 +44,7 @@ WATCH_EVERY_S = 5.0
 # 7101, sep 7102, tts 7103, tts2 7104, backcheck 7105, speaker 7106, emo 7107, f5 7108). Workers not
 # listed come after, sorted.
 PORT_ORDER = ["asr", "sep", "tts", "tts2", "backcheck", "speaker", "emo", "f5"]
+CANDIDATE_ROOT = Path("/root/dub-candidates")  # the container disk: gone with the pod
 
 
 def worker_ports(cfg: Config) -> dict[str, tuple[str, int]]:
@@ -85,9 +86,18 @@ class EnvManager:
             if m.runtime == "http" and m.env:
                 groups.setdefault(worker_of(m), []).append(m.id)
         ports = worker_ports(cfg)
+        # A worker env whose providers are all candidates is installed and started only on a
+        # pod rented for them (DUB_CANDIDATES=1), on the container's own disk (CANDIDATE_ROOT):
+        # the network volume's quota and a normal dub's boot stay as they were.
+        self.candidate_venvs = {
+            venv for name, (venv, _) in ports.items()
+            if all(cfg.providers[p].status == "candidate" for p in groups[name])
+        }  # fmt: skip
+        with_cands = os.environ.get("DUB_CANDIDATES") == "1"
         self.envs = {
             name: EnvInfo(name, sorted(groups[name]), port, venv=venv)
             for name, (venv, port) in ports.items()
+            if with_cands or venv not in self.candidate_venvs
         }
         self._installs: dict[str, threading.Lock] = {v: threading.Lock() for v, _ in ports.values()}
         self._installed: set[str] = set()
@@ -206,11 +216,16 @@ class EnvManager:
             if venv in self._installed:
                 return
             log_path = self._logs() / f"{venv}.install.log"
+            env = dict(os.environ)
+            if venv in self.candidate_venvs:
+                env["DUB_ENVS_DIR"] = str(CANDIDATE_ROOT / "envs")
+                env["DUB_UV_CACHE"] = str(CANDIDATE_ROOT / "uv-cache")
             with open(log_path, "w", encoding="utf-8") as f:
                 p = subprocess.run(
                     ["bash", str(self.repo / "pod" / "setup_env.sh"), venv],
                     stdout=f,
                     stderr=subprocess.STDOUT,
+                    env=env,
                 )
             if p.returncode != 0:
                 tail = log_path.read_text(encoding="utf-8", errors="replace")[-800:]
@@ -218,7 +233,8 @@ class EnvManager:
             self._installed.add(venv)
 
     def _launch(self, e: EnvInfo) -> None:
-        venv = self.root / "envs" / (e.venv or e.name)
+        name = e.venv or e.name
+        venv = (CANDIDATE_ROOT if name in self.candidate_venvs else self.root) / "envs" / name
         env = dict(os.environ)
         # CTranslate2 and friends load cuBLAS/cuDNN from the pip "nvidia-*" packages.
         libs = sorted(str(p) for p in venv.glob("lib/python3*/site-packages/nvidia/*/lib"))

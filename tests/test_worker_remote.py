@@ -236,6 +236,11 @@ def test_pod_body_shape():
     )
     no_secret = remote.pod_body(cfg, "NVIDIA A40", "abc123", "tok", claude_secret=False)
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in no_secret["env"]
+    assert "HF_TOKEN" not in no_secret["env"] and "DUB_CANDIDATES" not in no_secret["env"]
+    cfg.candidates = True
+    both = remote.pod_body(cfg, "NVIDIA A40", "abc123", "tok", claude_secret=True, hf_secret=True)
+    assert both["env"]["HF_TOKEN"] == "{{ RUNPOD_SECRET_hf_token }}"
+    assert both["env"]["DUB_CANDIDATES"] == "1"
 
 
 def test_pod_config_merges_local_overrides(tmp_path):
@@ -564,6 +569,22 @@ def test_cheap_calls_are_served_before_queued_batches(cfg, ws):
     first = state._take()
     assert [t.op for t in first] == ["audio.embed"]
     assert state._take()[0].op == "tts.synthesize"  # then the queue in order
+
+
+def test_candidate_only_envs_wait_for_a_pod_rented_for_them(tmp_path, monkeypatch):
+    from dub.core.config import load_config
+    from dub.pod.envs import CANDIDATE_ROOT, EnvManager
+
+    cfg = load_config(None)
+    assert cfg.providers["f5_vi_vivoice"].status == "candidate"
+    monkeypatch.delenv("DUB_CANDIDATES", raising=False)
+    envs = EnvManager(cfg, tmp_path, tmp_path, tmp_path).envs
+    assert "f5" not in envs  # a normal pod: neither installed nor started
+    assert "khanhtts_omnivoice" in envs["tts"].providers  # shares an env: loaded on first use
+    monkeypatch.setenv("DUB_CANDIDATES", "1")
+    m = EnvManager(cfg, tmp_path, tmp_path, tmp_path)
+    assert "f5" in m.envs and m.candidate_venvs == {"f5"}
+    assert CANDIDATE_ROOT.as_posix().startswith("/root")  # off the network volume
 
 
 def test_providers_with_their_own_worker_keep_the_old_ports(tmp_path):

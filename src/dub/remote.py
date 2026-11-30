@@ -89,6 +89,13 @@ class PodConfig:
     idle_minutes: int = 10
     repo: str = "https://github.com/hungtruongOwolf/ai-video-dubbing.git"
     claude_secret: str | None = None
+    # Optional Runpod secret with a Hugging Face read token (gated models, e.g. g-omnivoice):
+    # given to the pod as HF_TOKEN when the secret exists (`dub setup --hf-token-stdin`).
+    hf_secret: str | None = "hf_token"
+    # Candidate engines (status: candidate) whose worker env holds nothing else are installed
+    # and started only on a pod rented with this on (`dub up --candidates`, `dub exp
+    # --candidates`), off the network volume: a normal dub never pays for them in disk or time.
+    candidates: bool = False
     mps: bool = False  # M6 experiment: run the GPU workers under CUDA MPS
 
     @classmethod
@@ -380,7 +387,9 @@ def git_ref(repo_root: Path) -> str:
     return head
 
 
-def pod_body(cfg: PodConfig, gpu: str, ref: str, token: str, claude_secret: bool) -> dict:
+def pod_body(
+    cfg: PodConfig, gpu: str, ref: str, token: str, claude_secret: bool, hf_secret: bool = False
+) -> dict:
     env = {
         "DUB_TOKEN": token,
         "DUB_REF": ref,
@@ -393,6 +402,10 @@ def pod_body(cfg: PodConfig, gpu: str, ref: str, token: str, claude_secret: bool
     if claude_secret and cfg.claude_secret:
         # Runpod substitutes the stored secret when the pod boots.
         env["CLAUDE_CODE_OAUTH_TOKEN"] = "{{ RUNPOD_SECRET_" + cfg.claude_secret + " }}"
+    if hf_secret and cfg.hf_secret:
+        env["HF_TOKEN"] = "{{ RUNPOD_SECRET_" + cfg.hf_secret + " }}"
+    if cfg.candidates:
+        env["DUB_CANDIDATES"] = "1"
     boot = f"curl -fsSL {cfg.raw_url(ref, 'pod/bootstrap.sh')} | bash"
     body: dict[str, Any] = {
         "name": f"dub-{time.strftime('%m%d-%H%M')}",
@@ -432,21 +445,30 @@ def pod_up(
     if state and (pod := api.get_pod(state.pod_id)) and pod_status_of(pod) == "RUNNING":
         log(f"[up] reusing pod {state.pod_id} ({state.gpu})")
         ref = git_ref(repo_root)
-        if ref != state.ref:
+        pod_env = pod.get("env") or {}
+        cands = pod_env.get("DUB_CANDIDATES") == "1"
+        if ref != state.ref or (cfg.candidates and not cands):
             # New code: change DUB_REF and the start command (it downloads bootstrap.sh at a
             # ref); Runpod restarts the container in place (same machine, no stock risk) and the
-            # bootstrap checks out the new commit.
-            has_secret = "CLAUDE_CODE_OAUTH_TOKEN" in (pod.get("env") or {})
-            body = pod_body(cfg, state.gpu, ref, state.token, has_secret)
+            # bootstrap checks out the new commit. Same for a pod asked for its candidates.
+            cfg.candidates = cfg.candidates or cands
+            has_secret = "CLAUDE_CODE_OAUTH_TOKEN" in pod_env
+            has_hf = "HF_TOKEN" in pod_env or (
+                bool(cfg.hf_secret) and cfg.hf_secret in api.secret_names()
+            )
+            body = pod_body(cfg, state.gpu, ref, state.token, has_secret, has_hf)
             api.update_pod(state.pod_id, {"env": body["env"], "cmd": body["cmd"]})
-            log(f"[up] updating the pod's code {state.ref[:8]} -> {ref[:8]} (container restart)")
+            extra = " with the candidate engines" if cfg.candidates else ""
+            log(f"[up] updating the pod's code {state.ref[:8]} -> {ref[:8]}{extra} (restart)")
             state.ref = ref
             state.save(ws_root)
             time.sleep(15)  # let the old dubd go away before polling health
     else:
         ref = git_ref(repo_root)
         token = secrets.token_urlsafe(24)
-        has_secret = bool(cfg.claude_secret) and cfg.claude_secret in api.secret_names()
+        names = api.secret_names()
+        has_secret = bool(cfg.claude_secret) and cfg.claude_secret in names
+        has_hf = bool(cfg.hf_secret) and cfg.hf_secret in names
         if cfg.claude_secret and not has_secret:
             log(
                 f"[up] no Runpod secret '{cfg.claude_secret}': translation with claude_cli will "
@@ -455,7 +477,7 @@ def pod_up(
         errors = []
         for gpu in gpus or cfg.gpus:
             try:
-                pod = api.create_pod(pod_body(cfg, gpu, ref, token, has_secret))
+                pod = api.create_pod(pod_body(cfg, gpu, ref, token, has_secret, has_hf))
             except RemoteError as e:
                 errors.append(f"{gpu}: {e}")
                 if any(h in str(e).lower() for h in CAPACITY_HINTS):

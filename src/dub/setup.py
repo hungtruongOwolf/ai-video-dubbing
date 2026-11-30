@@ -102,6 +102,8 @@ def account(
     size_gb: int = 50,
     volume_name: str = "dub-volume",
     claude_token: str | None = None,
+    hf_secret: str | None = None,
+    hf_token: str | None = None,
     log: Callable[[str], None] = print,
 ) -> None:
     """The Runpod side: the API key works, a network volume is set, the Claude secret exists."""
@@ -144,3 +146,10 @@ def account(
     report.add(f"Runpod secret {secret_name}", secret_name in names, "",
                "run `claude setup-token`, then `dub setup --claude-token-stdin` and paste the "
                "token (it is stored as a Runpod secret, never on disk)")  # fmt: skip
+    if hf_secret:  # optional: only gated models need it
+        if hf_secret not in names and hf_token:
+            api.create_secret(hf_secret, hf_token)
+            names = api.secret_names()
+        report.add(f"Runpod secret {hf_secret} (optional)", True,
+                   "set: gated Hugging Face models can be downloaded" if hf_secret in names else
+                   "not set: only gated models need it (dub setup --hf-token-stdin)")  # fmt: skip

@@ -8,7 +8,7 @@ ROOT=${DUB_ROOT:-/workspace/dub}
 NAME=$1
 REPO=$ROOT/repo
 REQ=$REPO/pod/envs/$NAME.txt
-VENV=$ROOT/envs/$NAME
+VENV=${DUB_ENVS_DIR:-$ROOT/envs}/$NAME   # a candidate's env: the container disk (dub.pod.envs)
 # One copy of every package, shared by all envs: the uv cache lives on the volume and the
 # venvs hold SYMLINKS into it. The volume quota counts every hardlink as a full copy, and the
 # worker envs share most of their bytes (torch 2.8 + the CUDA wheels, ~6 GB, in sep, tts and

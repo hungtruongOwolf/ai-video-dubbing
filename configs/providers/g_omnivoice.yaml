@@ -1,0 +1,29 @@
+# Candidate (2026-11-30): G-OmniVoice, OmniVoice fine-tuned for Vietnamese by G Group AI Lab
+# (g-group-ai-lab/g-omnivoice; its card reports Vietnamese WER 0.026 vs OmniVoice 0.071, same
+# likeness; self-reported). Gated on Hugging Face (auto-approved): the owner accepts the terms
+# and stores a read token with `dub setup --hf-token-stdin` (the pod gets it as HF_TOKEN).
+id: g_omnivoice
+op: [tts.synthesize]
+runtime: http
+env: tts
+impl: dub.providers.tts_omnivoice:OmniVoiceTTS
+impl_version: "3"
+status: candidate
+preload: false
+libs: [omnivoice, torch]
+weights: {hf: g-group-ai-lab/g-omnivoice, revision: f2b73211e57db389d81ab817987f90c02e0898ba}
+params:
+  cache_dir: /root/hf-candidates   # outside the network volume's quota (it is full)
+  model: g-group-ai-lab/g-omnivoice
+  revision: f2b73211e57db389d81ab817987f90c02e0898ba
+  num_step: 32
+caps:
+  langs: [vi]
+  duration_control: exact
+  max_out_s: 30
+  needs_ref_text: false
+  ref_accent: true
+  sample_rate: 24000
+limits: {max_concurrency: 32, max_batch: 16}
+license: Apache-2.0 (card; gated)
+description: OmniVoice fine-tuned for Vietnamese (G Group), gated on Hugging Face.
