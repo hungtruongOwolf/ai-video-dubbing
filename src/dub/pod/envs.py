@@ -8,6 +8,7 @@ process, so their models share one Python environment and one GPU lock:
     tts  OmniVoice + SaT (sentences) + ECAPA (speakers)       pod/envs/tts.txt
     tts2 VieNeu-TTS (its transformers pin differs)            pod/envs/tts2.txt
     emo  emotion2vec+ through FunASR (M13)                    pod/envs/emo.txt
+    f5   F5-TTS Vietnamese (a candidate TTS)                  pod/envs/f5.txt
 
 Installing is `pod/setup_env.sh <env>`: a uv venv under /workspace/dub/envs/<env> whose files are
 symlinks into the shared uv cache on the volume (one copy of torch for every env), skipped when
@@ -40,9 +41,9 @@ WATCH_EVERY_S = 5.0
 
 
 # Workers in the order they were added: each keeps its port when another one is added (asr
-# 7101, sep 7102, tts 7103, tts2 7104, backcheck 7105, speaker 7106, emo 7107). Workers not
+# 7101, sep 7102, tts 7103, tts2 7104, backcheck 7105, speaker 7106, emo 7107, f5 7108). Workers not
 # listed come after, sorted.
-PORT_ORDER = ["asr", "sep", "tts", "tts2", "backcheck", "speaker", "emo"]
+PORT_ORDER = ["asr", "sep", "tts", "tts2", "backcheck", "speaker", "emo", "f5"]
 
 
 def worker_ports(cfg: Config) -> dict[str, tuple[str, int]]:

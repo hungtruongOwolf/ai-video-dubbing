@@ -1,0 +1,28 @@
+# Candidate (2026-11-30): KhanhTTS, OmniVoice fine-tuned on ~1500 h of Vietnamese + English
+# (kjanh/KhanhTTS-OmniVoice, Apache-2.0 on the card; the base weights are k2-fsa's). Same
+# engine, same exact duration: only the weights differ from `omnivoice`. Tried against it in
+# experiments/tts_ab.py; not routed to (candidate).
+id: khanhtts_omnivoice
+op: [tts.synthesize]
+runtime: http
+env: tts
+impl: dub.providers.tts_omnivoice:OmniVoiceTTS
+impl_version: "3"
+status: candidate
+preload: false        # loaded on first use: no VRAM or boot time while it is only a candidate
+libs: [omnivoice, torch]
+weights: {hf: kjanh/KhanhTTS-OmniVoice, revision: 20d056b8ea5d8d578b4cbaf1f703012fa3798a84}
+params:
+  model: kjanh/KhanhTTS-OmniVoice
+  revision: 20d056b8ea5d8d578b4cbaf1f703012fa3798a84
+  num_step: 32
+caps:
+  langs: [vi, en]
+  duration_control: exact
+  max_out_s: 30
+  needs_ref_text: false
+  ref_accent: true
+  sample_rate: 24000
+limits: {max_concurrency: 32, max_batch: 16}
+license: Apache-2.0
+description: OmniVoice fine-tuned for Vietnamese and English (KhanhTTS).

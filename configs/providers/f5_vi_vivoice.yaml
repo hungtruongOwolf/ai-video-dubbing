@@ -1,0 +1,33 @@
+# Candidate (2026-11-30, the owner's suggestion): F5-TTS fine-tuned for Vietnamese by hynt
+# (hynt/F5-TTS-Vietnamese-ViVoice, the 6000-hour checkpoint uploaded 2026-11-22..27; the
+# 1000-hour one is model_last.pt with config.json). Flow matching with an exact length; needs
+# the reference's transcript and a Vietnamese reference (the self-reference). Tried against
+# OmniVoice in experiments/tts_ab.py; not routed to (candidate).
+id: f5_vi_vivoice
+op: [tts.synthesize]
+runtime: http
+env: f5
+impl: dub.providers.tts_f5:F5TTS
+impl_version: "1"
+status: candidate
+preload: false
+libs: [f5_tts, torch]
+weights: {hf: hynt/F5-TTS-Vietnamese-ViVoice, revision: 57ebac495a15cbbe7f8eff2f7e42df5320995105}
+params:
+  repo: hynt/F5-TTS-Vietnamese-ViVoice
+  revision: 57ebac495a15cbbe7f8eff2f7e42df5320995105
+  ckpt: model_last_6000h.pt
+  vocab: config_6000h.json
+  nfe_step: 32
+  cfg_strength: 2.0
+  sway: -1.0
+caps:
+  langs: [vi]
+  duration_control: exact
+  max_out_s: 25
+  needs_ref_text: true
+  ref_accent: true
+  sample_rate: 24000
+limits: {max_concurrency: 8, max_batch: 1}
+license: CC-BY-NC-SA-4.0
+description: F5-TTS Vietnamese (ViVoice + more, 6000 h) with exact duration.

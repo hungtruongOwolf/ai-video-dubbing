@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -160,4 +161,5 @@ def test_repo_providers_name_pinned_libraries():
     for m in cfg.providers.values():
         for lib in m.libs:
             spec = _env_pins(envs / f"{m.env}.txt").get(_pkg(lib), "")
-            assert "==" in spec, f"{m.id}: {lib} is not pinned in pod/envs/{m.env}.txt"
+            pinned = "==" in spec or re.search(r"@ git\+\S+@[0-9a-f]{40}$", spec)  # a commit
+            assert pinned, f"{m.id}: {lib} is not pinned in pod/envs/{m.env}.txt"
