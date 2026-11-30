@@ -144,6 +144,5 @@ joined in, as `slow_lines.py` measures it); judging by their audio with the self
 alone (0.82 at the slowest), it should not bind on those 85 lines. Not run on the drama yet:
 the network volume was full (each dub of it leaves a 436 MB mix behind).
 
-Not done: the drama with M11's corrected floor; a blind listening test (a kit of 24 lines, the
-dub before against now in a random order with the actor's line, was handed to the user; no
-results yet).
+The drama with M11's corrected floor, the blind listening test of the two dubs (it measured
+the order the takes were heard in, not the dubs) and the next round: [m15-review-feedback.md](m15-review-feedback.md).

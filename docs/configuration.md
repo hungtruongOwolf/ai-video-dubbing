@@ -139,7 +139,11 @@ them must not rise at its end
 Two timing settings guard the sound of the voice: `timing.stretch_engine: atempo` (the
 rubberband stretch made voices robotic) and `timing.min_rate: 0.8` (an exact engine is never
 asked to read slower than 0.8x the average rate, a take that comes out slower is sped up to it,
-and M11 does not slow a take's speech past it to meet the actor's phrases).
+and M11 does not slow a take's speech past it to meet the actor's phrases; a short line's floor
+is measured against its planned length). `timing.phrase_rate: [0.9, 1.1]` is the one rate a
+re-timed line (M11) plays at, its fit's stretch included. `timing.pace_follow: 0.7` and
+`timing.pace_range: [0.85, 1.25]` plan each line at its actor's pace (`dub.ops.pace`; 0 = every
+line at the average rate). See [m15-review-feedback.md](m15-review-feedback.md).
 
 ## Cast corrections
 
@@ -239,4 +243,12 @@ See `timing:` in `dub.yaml` and the ladder in [architecture.md](architecture.md#
 `configs/prompts/mt_context.v1.md`, `mt_translate.v1.md` and `mt_rewrite.v1.md` are the system prompts of the `claude_cli` provider.
 
 - Editing a prompt changes the cache key, so the affected calls re-run.
+- The translator's and the rewriter's prompt also get the language pair's style guides,
+  `configs/prompts/style/<tgt>.md` and `<src>-<tgt>.md`, and the reviewer's corrections,
+  `configs/lessons/<src>-<tgt>.jsonl` (`translate.style`, `translate.max_lessons`; the lessons
+  closest to the window when there are more). Record a correction with
+  `dub lessons add VIDEO --from zh --to vi --src-text ... --bad ... --good ... --why ...`, or
+  turn the lines re-written on the review page into lessons with
+  `dub lessons harvest VIDEO --from zh --to vi`. A new lesson re-translates the video on its
+  next run ([m15-review-feedback.md](m15-review-feedback.md#translation-style-guides-and-the-reviewers-corrections)).
 - Keep the old file and create `v2` if you want to compare the two versions.

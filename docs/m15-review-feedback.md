@@ -93,3 +93,101 @@ median) ** 0.7 within 0.85-1.25 (`timing.pace_follow`, `timing.pace_range`), the
 measured on the speech the voice activity detector found in the slot: the translator gets room
 for more syllables, the engine is asked for a faster reading, a rewrite starts only above
 rate_p95 times the pace. `timing.min_rate` stays the absolute floor.
+
+## The accent in short lines: VieNeu cloning the Chinese clip
+
+The reviewer: "Vietnamese said like a foreigner, mumbled ('đớt'), mostly in short lines; long
+lines are clear". On the dub's own back-check (PhoWhisper), syllables heard with the right
+letters and another tone: 2.1-2.3% in the lines of up to 6 syllables, 0.1-0.6% in OmniVoice's
+longer lines; words misheard 1.4-3.9% against 1.0%. Those short lines (in slots up to 1.6 s)
+were routed to VieNeu cloning the actor's Chinese clip (`short-line-vi`, M8: with the Chinese
+references OmniVoice was understood on 35% of them, VieNeu on 64%); the self-references came
+later and only reached OmniVoice.
+
+`experiments/short_accent.py`: 100 of the drama's short lines (each speaker in proportion), 2
+seeds, four ways:
+
+| Voice | Heard exactly | Words wrong / syllable | Tone wrong / syllable | CER | Like the actor | Length / slot |
+|---|---:|---:|---:|---:|---:|---:|
+| VieNeu, the Chinese clip (the dub until now) | 55% | 15.7% | 1.3% | 0.134 | 0.632 | 1.06 |
+| VieNeu, the Vietnamese self-reference | 68% | 9.4% | 2.2% | 0.081 | 0.600 | 1.07 |
+| OmniVoice, the Vietnamese self-reference | 82% | 5.8% | 1.1% | 0.039 | 0.726 | 1.11 |
+| a native Vietnamese voice (VieNeu's own, not the actor) | 84% | 3.6% | 1.7% | 0.025 | | 1.12 |
+
+Same line and seed: OmniVoice heard exactly where VieNeu from the Chinese clip was not 61
+times, the other way 10. Tone errors are alike in all four, the native voice's included: on a
+second of speech the ASR confuses tones about as often whoever speaks. The accent the reviewer
+heard is words said wrong. 6 OmniVoice takes failed: S10 has no self-reference.
+
+Changed: `short-line-vi` is off, short lines go to OmniVoice (planned at 1.6x their linear
+length as before), and VieNeu (still the accent retry) clones the self-reference
+(`caps.ref_accent`).
+
+A second listening kit for the reviewer (`nghe-cau-ngan`): 12 of these lines, the four voices
+in a random order per line, each rated on its own scale (1 "lơ lớ, đớt" - 5 "như người Việt
+nói"), the original line to compare, and one voice heard twice in 3 lines to measure how
+consistent the ratings are.
+
+## The drama dubbed again with all of it
+
+The 38-minute drama with the style guides and the lessons, one rate per re-timed line, the
+actor's pace, the short lines on OmniVoice, and two timing fixes the first run showed were
+needed (below). A is the dub from the Chinese references, B4 the one before this round
+(self-references and the rate floor), M15 now; the same measures as in
+[accent-references.md](accent-references.md) (`experiments/self_ref_ab.py`; DNSMOS, the speech
+per line and the tempo on the laptop):
+
+| | A | B4 | M15 |
+|---|---:|---:|---:|
+| p(vi), lines of 1.5 s or more | 0.913 | 0.985 | 0.983 |
+| ... of them with p(vi) < 0.9 | 32 | 3 | 6 |
+| any line heard as another language | 87 | 62 | 52 |
+| back-check CER (mean) | 0.025 | 0.015 | 0.013 |
+| lines failing the QA gate | 16 | 5 | 6 |
+| voice similarity to the actor (mean / p10) | 0.895 / 0.722 | 0.857 / 0.667 | 0.844 / 0.669 |
+| closest of the 11 speakers is its own | 88% | 89% | 92% |
+| DNSMOS OVRL / SIG / BAK | 2.831 / 3.313 / 3.625 | 2.847 / 3.300 / 3.677 | 2.895 / 3.314 / 3.730 |
+| short lines (up to 6 syllables) heard exactly | 76% | 81% | 84% |
+| lines of 7+ syllables read slower than 0.8 (audio) | 6 | 0 | 1 |
+| lines not re-timed, sped up more than 1.1x | | 2 of 312 | 3 of 254 |
+| re-timed lines (M11), the most their pieces' rates differ | 0.87-1.15 each | | 1.05 |
+| lines starting more than 50 ms off their slot (onset p95) | 18 (20 ms) | 24 (50 ms) | 54 (140 ms) |
+| lines past their room (overflow) | | 1 | 6 |
+
+The short lines' gain in the job (81% -> 84%) is smaller than in the experiment (55% -> 82%):
+the job keeps the best of 3 takes heard by the QA gate, which already rescued most of VieNeu's.
+The onset error grew: short lines planned at 1.6x their linear length now borrow the pause
+before them (VieNeu read them shorter).
+
+Two fixes the first run needed:
+- an exact take is never planned longer than its line's room (`exact_target_ms(room_ms=)`):
+  short lines in slots of 0.2-0.7 s came out longer than the room and were sped up afterwards,
+  23 of 168 by more than 1.1x, up to 1.41x;
+- the min_rate floor of a short line is measured against its planned length
+  (`fit_unit(floor_ref_ms=)`): against the average rate it sped a lone "Không." or "Dạ."
+  (360-380 ms, 266 at 0.8x the average) up by 1.3-1.4x (22 of 171 short lines). Only the floor:
+  passing the planned length as the rate reference also made short lines look fast, and 148
+  lines were rewritten (16 before) in the run that tried it.
+
+The actor's pace, on lines of 8+ source characters (203): where the actor speaks at 1.2x their
+median or more (51 lines), the dub is now placed at 1.03x the average rate against 0.89x
+before (6% more syllables); where the actor speaks under 0.8x (39 lines), 0.84x against 0.86x:
+fast and slow lines were 4% apart, now 23%. On the audio, though, the speech itself is only 2%
+faster on those lines (syllables per second of speech, pauses of 250 ms or more left out): the
+engine keeps its pace and shortens its pauses. The correlation between the actor's rate and
+the dub's on the audio: 0.02 -> 0.10 (A's: 0.13).
+
+Pitch from line to line follows the source a little in every dub (dub.ops.prosody.agreement,
+on the original mix, short / long lines): A -0.04 / 0.04, B4 0.11 / 0.10, M15 -0.08 / 0.07. The
+short lines lost what VieNeu's clone of each line's delivery clip carried. The job's own
+measure (on the separated vocals): f0 0.185 -> -0.043, energy 0.124 -> 0.117, emotion2vec cos
+0.121 -> 0.091. The reviewer's "flat" delivery is not solved by this round.
+
+## Not done
+
+- The delivery: every reference speaks the langpack's neutral sentences (the self-references,
+  even those voiced from an angry delivery clip). Next: Vietnamese sentences of the clip's
+  emotion for a delivery clip's self-reference, measured on emotion2vec agreement and pitch.
+- The pace on the audio: a fast line gets more syllables and a shorter plan, but OmniVoice
+  shortens its pauses before it speeds up its speech.
+- The reviewer's ratings of the short-line kit (`nghe-cau-ngan`).
