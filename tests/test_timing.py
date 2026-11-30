@@ -7,6 +7,7 @@ from dub.ops.timing import (
     count_units,
     exact_target_ms,
     fit_unit,
+    phrase_rate_lo,
     pick_variant,
 )
 
@@ -78,6 +79,35 @@ def test_stretch_when_no_room_and_flags():
         slot_start=1000, slot_end=3000, natural_ms=3000, clip_ms=3000, prev=tight, next_=tight, t=T
     )
     assert "overflow" in g.flags and abs(g.rate - T.rate_cap) < 0.01
+
+
+def test_a_take_read_slower_than_min_rate_is_sped_up_to_it():
+    """An exact engine asked for 1250 ms (1000 ms at the average rate, min_rate 0.8) gave more
+    speech than asked: its own silence came out shorter than the calibrated pad. The drama's
+    lines planned at the limit came out 24 ms longer at the median, read at 0.69-0.80."""
+    kw = dict(slot_start=1000, slot_end=4000, natural_ms=1600, prev=far(), next_=far(), t=T)
+    f = fit_unit(clip_ms=1400, rate_ref_ms=1000, min_rate=0.8, **kw)
+    assert (f.start_ms, f.end_ms, f.rate) == (1000, 2250, 0.8)
+    assert f.stretch == round(1400 / 1250, 4) and f.flags == []
+    # at the limit or faster: as it was
+    g = fit_unit(clip_ms=1200, rate_ref_ms=1000, min_rate=0.8, **kw)
+    assert (g.end_ms, g.stretch) == (2200, 1.0)
+    # no average rate to read against (an engine without duration control): as it was
+    h = fit_unit(clip_ms=1400, **kw)
+    assert (h.end_ms, h.stretch) == (2400, 1.0)
+    # sped up to the limit, then squeezed into a slot too short for it
+    tight = far(gap=0)
+    kw.update(slot_end=2000, natural_ms=1000, prev=tight, next_=tight)
+    s = fit_unit(clip_ms=1400, rate_ref_ms=1000, min_rate=0.8, **kw)
+    assert s.end_ms - s.start_ms == 1000 and s.stretch == 1.4 and s.rate == 1.0
+
+
+def test_a_line_at_the_slowest_rate_is_not_slowed_to_meet_its_actor():
+    # M11 slows a piece down to 0.87x: of a line placed at 0.8, it would read at 0.70
+    assert phrase_rate_lo(0.8, T) == 1.0
+    assert abs(phrase_rate_lo(0.85, T) - 0.8 / 0.85) < 1e-9
+    assert phrase_rate_lo(1.0, T) == T.phrase_rate[0]
+    assert phrase_rate_lo(1.2, T) == T.phrase_rate[0]
 
 
 def test_same_speaker_neighbour_limits_borrowing():

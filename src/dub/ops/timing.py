@@ -183,6 +183,17 @@ def exact_target_ms(
     return round(min(max(slot_ms, lo), hi))
 
 
+def phrase_rate_lo(line_rate: float, t: TimingCfg) -> float:
+    """How far a piece of a placed line may be slowed down to end where its actor's phrase
+    ends (M11): `phrase_rate`'s floor, and the line never slower than `min_rate` times the
+    average rate (`line_rate`: its rate as placed). A line placed at 0.8 is not slowed at
+    all: at phrase_rate's 0.87, a piece of it would read at 0.70."""
+    lo = t.phrase_rate[0]
+    if t.min_rate and line_rate > 0:
+        lo = max(lo, min(1.0, t.min_rate / line_rate))
+    return lo
+
+
 # ---------------------------------------------------------------- steps 2 + 5: place and stretch
 
 
@@ -224,11 +235,18 @@ def fit_unit(
     t: TimingCfg,
     media_end_ms: int | None = None,
     rate_ref_ms: int | None = None,
+    min_rate: float | None = None,
 ) -> Fit:
     """Place a clip in its slot. `natural_ms` bounds how much it may be squeezed; the
     reported rate (and the "fast" flag) is measured against `rate_ref_ms` when given: the
     line at the average speaking rate, without the extra time a short line is planned
-    (Langpack.short_boost), which would otherwise read as a speed-up."""
+    (Langpack.short_boost), which would otherwise read as a speed-up.
+
+    With `min_rate`, a clip read slower than that times the average rate is sped up to it
+    first. The length asked of an exact engine already stops there (exact_target_ms), but
+    the engine's own silence varies around the pad calibrated for its voice: on the 38-minute
+    drama, the lines planned at the limit came out 24 ms longer at the median, and 32 of 484
+    lines read at 0.69-0.80 (43 voiced from the Vietnamese self-references)."""
     slot = slot_end - slot_start
     k = 0.5 if t.strict else 1.0
     early_cap, late_cap = t.early_start_ms * k, t.late_end_ms * k
@@ -253,22 +271,25 @@ def fit_unit(
             room_after = max(0.0, min(room_after, media_end_ms - slot_end))
 
     flags: list[str] = []
-    if clip_ms <= slot:
-        start, final_len, stretch = slot_start, clip_ms, 1.0
+    eff = clip_ms  # the clip's length once it reads no slower than min_rate
+    if rate_ref_ms and min_rate and clip_ms * min_rate > rate_ref_ms:
+        eff = rate_ref_ms / min_rate
+    if eff <= slot:
+        start, final_len = slot_start, eff
     else:
-        extra = clip_ms - slot
+        extra = eff - slot
         after = min(extra, room_after)  # ending late is less noticeable than starting early
         before = min(extra - after, room_before)
         avail = slot + after + before
         start = round(slot_start - before)
-        if clip_ms <= avail:
-            final_len, stretch = clip_ms, 1.0
+        if eff <= avail:
+            final_len = eff
         else:
             allowed = natural_ms / t.rate_cap  # shortest length we accept
-            final_len = min(max(avail, allowed), clip_ms)
-            stretch = clip_ms / final_len
+            final_len = min(max(avail, allowed), eff)
             if final_len > avail + 1:
                 flags.append("overflow")
+    stretch = clip_ms / max(final_len, 1)
     rate = (rate_ref_ms or natural_ms) / max(final_len, 1)
     if rate > t.rate_p95 + 1e-9:
         flags.append("fast")

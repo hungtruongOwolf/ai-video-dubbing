@@ -133,6 +133,7 @@ from dub.ops.timing import (
     count_units,
     exact_target_ms,
     fit_unit,
+    phrase_rate_lo,
     pick_variant,
     predict_ms,
     room_ms,
@@ -785,6 +786,7 @@ async def run_job(
                                     linear(text) if text else None, t.min_rate),
             prev=prev, next_=nxt, t=t,
             media_end_ms=media.duration_ms, rate_ref_ms=linear(text) if text else None,
+            min_rate=t.min_rate,
         )  # fmt: skip
 
     def will_rewrite(u: Unit, text: str, pred: int) -> bool:
@@ -1223,6 +1225,7 @@ async def run_job(
                         t=t,
                         media_end_ms=media.duration_ms,
                         rate_ref_ms=linear(text) if synth.exact else None,
+                        min_rate=t.min_rate if synth.exact else None,
                     )
 
                 def note(name: str, text: str, best, fit: Fit, decision: str) -> None:
@@ -1369,7 +1372,8 @@ async def run_job(
                         "audio.phrases", phrase_ops.align,
                         PhraseReq(audio_key=stretched.audio_key, actor=actor,
                                   end_max_ms=end_max, pause_ms=t.phrase_pause_ms,
-                                  rate_lo=t.phrase_rate[0], rate_hi=t.phrase_rate[1],
+                                  rate_lo=phrase_rate_lo(fit.rate, t) if synth.exact
+                                  else t.phrase_rate[0], rate_hi=t.phrase_rate[1],
                                   engine=engine),
                         PhraseRes, subject=u.id,
                     )  # fmt: skip
