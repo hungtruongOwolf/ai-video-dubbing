@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>%%TITLE%%</title>
+<style>
+:root { --bg:#f6f4ef; --card:#fffdf8; --fg:#1f1d1a; --muted:#6b665d; --line:#e2ddd2; --accent:#a4441c; color-scheme: light }
+@media (prefers-color-scheme: dark) { :root { --bg:#181715; --card:#22201d; --fg:#ece8e0; --muted:#a39d92; --line:#36332e; --accent:#e0855a; color-scheme: dark } }
+* { box-sizing: border-box }
+body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.55 system-ui, "Segoe UI", sans-serif; padding: 24px max(16px, env(safe-area-inset-right, 0px)) 24px max(16px, env(safe-area-inset-left, 0px)) }
+main { max-width: 760px; margin: 0 auto }
+h1 { font-size: 26px; margin: 0 0 6px; text-wrap: balance }
+.lead { color: var(--muted); margin: 0 0 8px; max-width: 65ch }
+.legend { color: var(--muted); font-size: 14px; margin: 0 0 22px }
+.item { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin-bottom: 14px }
+.item header { display:flex; gap:10px; align-items:baseline }
+.num { font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums }
+.meta { color: var(--muted); font-size: 13px; letter-spacing: .02em }
+.line { font-size: 17px; margin: 6px 0 12px }
+.orig, .clip-head { display:flex; gap:10px; align-items:center; min-width:0 }
+.clip-head { flex: 1 1 300px }
+.orig { margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px dashed var(--line) }
+.tag { font-weight: 600; font-size: 13px; min-width: 44px }
+audio { flex: 1 1 240px; width: 240px; max-width: 380px; min-width: 180px; height: 40px }
+.clip { display:flex; flex-wrap: wrap; gap: 6px 16px; align-items:center; justify-content: space-between; padding: 6px 0 }
+.scale { display:flex; gap: 4px }
+.scale label { cursor:pointer }
+.scale input { position:absolute; opacity:0; pointer-events:none }
+.scale span { display:inline-grid; place-items:center; width: 34px; height: 34px; border:1px solid var(--line); border-radius: 8px; font-variant-numeric: tabular-nums }
+.scale input:checked + span { background: var(--accent); border-color: var(--accent); color: var(--card); font-weight: 700 }
+.scale input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px }
+.reveal { margin-top: 10px; font-size: 14px; color: var(--muted) }
+.reveal b { color: var(--fg) }
+.bar { position: sticky; bottom: 0; background: var(--bg); border-top: 1px solid var(--line); padding: 12px 0; display:flex; gap: 12px; align-items:center; flex-wrap: wrap }
+button { font: inherit; font-weight: 600; padding: 9px 16px; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: var(--card); cursor:pointer }
+button.ghost { background: transparent; color: var(--accent) }
+#progress { color: var(--muted) }
+#result { display:none; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 18px 0 }
+#result table { border-collapse: collapse; width: 100% }
+#result td, #result th { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left }
+#result th:not(:first-child), #result td:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums }
+textarea { width: 100%; min-height: 140px; font: 13px/1.4 ui-monospace, Consolas, monospace; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-top: 10px }
+</style>
+</head>
+<body>
+<main>
+<h1>%%TITLE%%</h1>
+<p class="lead">%%N%% câu. Mỗi câu có bản gốc và vài bản lồng tiếng theo thứ tự ngẫu nhiên. Có vài câu một bản xuất hiện hai lần. Hãy chấm <b>từng bản riêng</b>, đừng so với bản bên cạnh: %%QUESTION%%</p>
+<p class="legend">%%SCALE%%</p>
+%%ROWS%%
+<div id="result"></div>
+<div class="bar"><button id="show">Xem kết quả</button><button class="ghost" id="reset">Làm lại</button><span id="progress"></span></div>
+</main>
+<script>
+const KEY = JSON.parse(atob("%%KEY%%"));
+const NAME = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob("%%NAMES%%"), c => c.charCodeAt(0))));  // label -> what it is, UTF-8
+const ORDER = Object.keys(NAME);
+function store(get, k, v) { try { return get ? localStorage.getItem(k) : localStorage.setItem(k, v) } catch (e) { return null } }
+function ratings() {
+  return KEY.map((order, i) => order.map((_, j) => {
+    const r = document.querySelector(`input[name=r${i + 1}_${j + 1}]:checked`);
+    return r ? Number(r.value) : null;
+  }));
+}
+function progress() {
+  const r = ratings();
+  const total = r.reduce((a, x) => a + x.length, 0), done = r.reduce((a, x) => a + x.filter(v => v).length, 0);
+  document.getElementById("progress").textContent = `Đã chấm ${done}/${total} bản`;
+  store(false, "%%STORE%%", JSON.stringify(r));
+}
+function restore() {
+  let saved = null;
+  try { saved = JSON.parse(store(true, "%%STORE%%") || "null") } catch (e) { saved = null }
+  if (!Array.isArray(saved)) return;
+  saved.forEach((x, i) => Array.isArray(x) && x.forEach((v, j) => {
+    const el = v && document.querySelector(`input[name=r${i + 1}_${j + 1}][value="${v}"]`);
+    if (el) el.checked = true;
+  }));
+}
+document.addEventListener("change", progress);
+document.addEventListener("play", e => { document.querySelectorAll("audio").forEach(a => { if (a !== e.target) a.pause() }) }, true);
+document.getElementById("reset").addEventListener("click", () => {
+  document.querySelectorAll("input[type=radio]").forEach(i => i.checked = false);
+  document.querySelectorAll(".reveal").forEach(r => r.hidden = true);
+  document.getElementById("result").style.display = "none";
+  progress();
+});
+document.getElementById("show").addEventListener("click", () => {
+  const r = ratings();
+  const sum = {}, cnt = {}, lines = [], repeats = [];
+  r.forEach((x, i) => {
+    const order = KEY[i], seen = {};
+    x.forEach((v, j) => {
+      const arm = order[j];
+      if (v) { sum[arm] = (sum[arm] || 0) + v; cnt[arm] = (cnt[arm] || 0) + 1 }
+      if (arm in seen && v && seen[arm]) repeats.push(Math.abs(v - seen[arm]));
+      seen[arm] = v;
+    });
+    const rev = document.querySelector(`.item[data-n="${i + 1}"] .reveal`);
+    rev.innerHTML = order.map((a, j) => `Bản ${j + 1} = <b>${NAME[a]}</b>`).join("<br>");
+    rev.hidden = false;
+    lines.push(`${String(i + 1).padStart(2, "0")} ` + order.map((a, j) => `${a}:${x[j] || "-"}`).join(" "));
+  });
+  const rowsHtml = ORDER.map(a => `<tr><td>${NAME[a]}</td><td>${cnt[a] ? (sum[a] / cnt[a]).toFixed(2) : "-"}</td><td>${cnt[a] || 0}</td></tr>`).join("");
+  const rep = repeats.length ? `Bản lặp lại: chênh trung bình ${(repeats.reduce((a, b) => a + b, 0) / repeats.length).toFixed(2)} điểm (${repeats.length} lần)` : "Bản lặp lại: chưa chấm";
+  const text = ["%%TITLE%% (điểm 1-5)", ...ORDER.map(a => `${a}: ${cnt[a] ? (sum[a] / cnt[a]).toFixed(2) : "-"} (${cnt[a] || 0} bản)`), rep, ...lines].join("\n");
+  const box = document.getElementById("result");
+  box.innerHTML = `<table><tr><th>Bản</th><th>Điểm TB</th><th>Số bản</th></tr>${rowsHtml}</table><p>${rep}</p><p>Chép đoạn dưới gửi lại cho Claude:</p><textarea readonly></textarea>`;
+  box.querySelector("textarea").value = text;
+  box.style.display = "block";
+  box.scrollIntoView({ behavior: "smooth" });
+});
+restore(); progress();
+</script>
+</body>
+</html>
