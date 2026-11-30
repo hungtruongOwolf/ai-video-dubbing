@@ -17,8 +17,9 @@ The GPU is rented on the user's Runpod account and the translation uses their Cl
    Wait for their yes.
 3. `dub_start(video, to)` - `to` is the target language (`vi`, `en`, `vi,en`). A local file
    path or a link. It returns a run id at once.
-4. `dub_progress(run_id)` every few minutes (not more often: each call costs tokens, the
-   pipeline does not need watching). Tell the user the stage now and then.
+4. `dub_progress(run_id, wait_minutes=10)`: the call returns when the dub ends or after 10
+   minutes (then call it again). Do not poll faster: each call costs tokens. Tell the user the
+   stage now and then.
 5. Done (`state: done`): give the user the video and subtitle paths, the summary of the
    review lines (`report.review`: each with its time in seconds) and say these are the lines
    worth a listen. Failed: quote the last log lines; an error saying the commit is not pushed

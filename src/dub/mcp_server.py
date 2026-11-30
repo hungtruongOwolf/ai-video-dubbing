@@ -11,22 +11,26 @@ their own Claude plan: the instructions ask the client to confirm the price firs
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
 from dub import runs
+
+WAIT_POLL_S = 15  # dub_progress(wait_minutes): how often the log is read again
 
 INSTRUCTIONS = """\
 Dubs videos into another language (mostly Chinese dramas into Vietnamese) with the
 ai-video-dubbing pipeline, on a GPU pod rented on the user's Runpod account (about $0.6-0.9/h;
 a 40-minute video takes ~25 min, a cached re-render 5-12 min). Rules:
 - Before dub_start, tell the user the price and how long, and get their yes.
-- Follow a dub with dub_progress every few minutes (it does not need to be watched closely).
+- Follow a dub with dub_progress(run_id, wait_minutes=5..10): the call returns when it ends.
 - When it is done: give the video and subtitle paths and the review lines (job_report), then
   call pod_down and say what the day cost.
 - A user correcting translated lines: find each line (find_lines), understand the rule behind
@@ -126,14 +130,20 @@ def build() -> Any:
         return {"run_id": run.id, "log": run.log, "next": "dub_progress(run_id) in a few minutes"}
 
     @server.tool(annotations=read)
-    def dub_progress(run_id: str | None = None) -> dict:
+    async def dub_progress(run_id: str | None = None, wait_minutes: float = 0) -> dict:
         """State of a dub started with dub_start (the latest if no id): the pipeline stage and
-        its last log lines; when done, the video, subtitles, measures and review lines."""
+        its last log lines; when done, the video, subtitles, measures and review lines.
+        wait_minutes (0-10): hold this call until the dub ends or that much time passed, one
+        call instead of many (use 5-10 while it runs)."""
         recent = runs.recent(workspace(), 1)
         run = runs.load(workspace(), run_id) if run_id else (recent[0] if recent else None)
         if run is None:
             return {"state": "none", "note": "no dub started from here yet"}
+        deadline = time.monotonic() + max(0.0, min(10.0, wait_minutes)) * 60
         p = runs.progress(run)
+        while p["state"] == "running" and time.monotonic() < deadline:
+            await asyncio.sleep(min(WAIT_POLL_S, max(0.1, deadline - time.monotonic())))
+            p = runs.progress(run)
         if p["state"] == "done" and p.get("job_dir"):
             p["report"] = runs.job_summary(Path(p["job_dir"]))
         return p
