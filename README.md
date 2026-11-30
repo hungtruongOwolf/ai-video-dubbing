@@ -135,6 +135,8 @@ Speech is still faked, but the context pass (summary, glossary, cast sheet) and 
 | `dub edit VIDEO --to LANG ACTION ...` | Record an edit from the terminal (text, regen, speaker, nudge, split, merge, lock, undo, cast) |
 | `dub bench seg VIDEO --golden FILE --remote` | Analyse a video (no dubbing) and score its sentence boundaries against the sentences really spoken |
 | `dub bench speed VIDEO --to LANG --remote [--fresh]` | Dub a video and show where the time goes: stages, lanes, ops, GPU utilisation |
+| `dub eval [--save-baseline] [--cases A,B]` | Regression gate: dub short excerpts (configs/eval.yaml + your eval.local.yaml) on the pod and compare their quality measures with the saved baseline; exit 1 when one got worse |
+| `dub lessons list\|add\|harvest --from SRC --to TGT` | Corrections of a native reviewer, taught to the translator ([m15](docs/m15-review-feedback.md)) |
 | `dub gc [--remote] [--older-than-hours N]` | Delete cache files no stored result points to; with `--older-than-hours`, also forget older audio results (transcripts and translations stay) |
 | `dub doctor` | Show which providers can run on this machine and the route matrix |
 | `dub schema` | Export the `/v1` data contracts as JSON Schema |

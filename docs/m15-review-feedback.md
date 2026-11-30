@@ -191,3 +191,42 @@ measure (on the separated vocals): f0 0.185 -> -0.043, energy 0.124 -> 0.117, em
 - The pace on the audio: a fast line gets more syllables and a shorter plan, but OmniVoice
   shortens its pauses before it speeds up its speech.
 - The reviewer's ratings of the short-line kit (`nghe-cau-ngan`).
+
+## Stability: voices cut off, and a regression gate
+
+The reviewer, rating the short-line kit (`nghe-cau-ngan`, 12 lines rated 1-5 each, three hidden
+repeats 0.67 apart on average): OmniVoice from the self-reference 4.33, a native voice 4.20,
+VieNeu from the self-reference 3.92, VieNeu from the Chinese clip 3.75; OmniVoice better on 5
+lines, the same on 7, worse on none. And: "some lines are cut too early, the voice is lost".
+Two of the kit's OmniVoice takes ended at full voice ("Được thôi", "Lục Thần": 0 dB under
+their peak in the last 30 ms), as did "Giờ sao rồi?" and "Em không cần" in the drama's dub,
+whose back-check still heard every word: the tail check (`qa.tail_min`, on the ASR) passes them.
+
+`media.end_level` measures the last 30 ms of a clip against its loudest 10 ms. Every placed line
+is measured (`cut_off` in metrics.json); with `qa.cut_retake`, an exact engine's take within
+`qa.cut_end_db` (-20 dB) fails, loses to any uncut take, and its retakes are asked 25% more time
+(`retake_longer`). Each placement also carries its `tempo`: the fit's stretch times the
+re-timing's rate (`tempo_over_1_1`, `tempo_under_0_9`).
+
+`dub eval` (src/dub/eval.py, configs/eval.yaml): short excerpts dubbed with the final profile
+on the pod, measured from their job (QA failures, CER p95, likeness, cut-off lines, tempo
+outside 0.9-1.1, slow lines, overflow, onset p95, untranslated lines, rising statements),
+saved as this machine's baseline or compared with it; a measure worse than its tolerance fails
+(exit 1). Five public cases from Wikimedia Commons (English address, Chinese interview,
+Japanese conversation, Spanish spontaneous speech, a Vietnamese documentary into English) and
+your own in `eval.local.yaml` (here: 3 minutes of the drama, the cartoon, the short drama).
+Run on the same commit twice, it gave the same numbers.
+
+The cut-off retake, measured with it (8 excerpts, 211 lines, the same measures):
+
+| | cut off | played over 1.1x | under 0.9x | QA failures |
+|---|---:|---:|---:|---:|
+| no retake | 23 | 6 | 8 | 14 |
+| retake with 25% more time (kept) | 6 | 16 | 7 | 18 |
+| ... and rewrite a line squeezed past 1.1x (reverted) | 9 | 11 | 11 | 16 |
+
+Without the retake 12 of the 20 English lines (Vietnamese documentary into English) end at full
+voice; with it 2, but 10 are then squeezed into their room at 1.22-1.25x. Shortening those by
+the LLM fixed some English lines and broke Japanese ones (cut off 1 -> 5), so it was reverted.
+Open: English lines need more time than the plan gives OmniVoice (`units_per_s` 4.2 for en, or
+its voices' silence pad).
