@@ -1,0 +1,63 @@
+# M16: English self-references, and candidate engines for natural Vietnamese
+
+Two requests of 2026-11-30: finish the open English issue of M15 (lines of the vi->en eval
+case cut off, then played 1.22-1.25x fast), and try other models for a more natural cloned
+Vietnamese voice (the owner named hynt/F5-TTS-Vietnamese-ViVoice).
+
+## English: the reference, not the planned rate
+
+`experiments/en_cut.py`: the 20 English lines of the eval's `vi-documentary` case voiced by
+OmniVoice from two references, at f x the planned length (units / 4.2 per s) and at OmniVoice's
+own length, 2 seeds; a take is cut off when its last 30 ms are above `qa.cut_end_db` (-20 dB).
+
+| Reference | own length | f 1.0 | 1.15 | 1.3 | 1.5 |
+|---|---|---|---|---|---|
+| the Vietnamese narrator's clip (the dub's) | 22/40 | 29/40 | 19/40 | 13/40 | 12/40 |
+| a native English speaker (en-address case) | 0/40 | 0/40 | 0/40 | 0/40 | 0/40 |
+
+Cloned from the narrator, OmniVoice speaks English to the very end of whatever length it is
+given (the last word is heard in 88 of 95 "cut" takes, its decay truncated at -10..-20 dB), so
+the M15 retake 1.25x longer did not help: it only made the line play 1.22-1.25x fast. It also
+read numbers in Vietnamese ("496,021,000 VND" heard as "Vũ Ham Đần Giá 16"). The English rate
+of 4.2/s is fine: the native voice was never cut, even at f 1.0.
+
+Fix: `self_ref` sentences in configs/langpacks/en.yaml, so an English dub clones the actor's
+voice saying English (voice.self_ref, as for Vietnamese since M14). `dub eval`, vi-documentary
+(20 lines; the other seven cases unchanged):
+
+| | before | after |
+|---|---|---|
+| cut off | 2 | 0 |
+| retaken longer | 9 | 0 |
+| played over 1.1x | 10 | 1 |
+| QA failed | 3 | 0 |
+| likeness (sim_ratio p50) | 0.850 | 0.767 |
+| CER p95 | 0.072 | 0.122 |
+
+The CER rise is Vietnamese names said the English way ("Phổ Lại" heard "Four Light"). The
+trade-off is the one chosen for Vietnamese; the owner kept it, and the eval baseline was saved
+with it.
+
+## Candidate engines for Vietnamese
+
+Survey (model cards and repositories, 2026-11-30): only OmniVoice fine-tunes and F5/ZipVoice
+fine-tunes clone Vietnamese with an exact length, which the timing needs.
+
+| Model | Data | Exact length | Licence | Status here |
+|---|---|---|---|---|
+| hynt/F5-TTS-Vietnamese-ViVoice, 6000 h checkpoint (2026-11) | Vietnamese | yes (`duration` in frames) | CC BY-NC-SA 4.0 | `f5_vi_vivoice`, candidate |
+| kjanh/KhanhTTS-OmniVoice | ~1500 h vi + en | yes (OmniVoice) | Apache-2.0 card, NC base | `khanhtts_omnivoice`, candidate |
+| g-group-ai-lab/g-omnivoice | not stated | yes (OmniVoice) | gated on Hugging Face | needs the owner's HF token |
+| contextboxai/ViZipvoice | ~6500 h vi + 500 h en | through `model.sample` only | Apache-2.0 | not wired |
+| openbmb/VoxCPM2 | 30 languages | no | Apache-2.0 | not wired |
+
+`dub.providers.tts_f5` asks F5 for the reference's frames plus the frames of the line, so the
+new speech has the requested length exactly; F5 needs the reference's transcript and a
+Vietnamese reference, i.e. the self-reference. Both candidates download their weights to the
+pod's container disk (`cache_dir`): the 60 GB volume hit its quota installing the f5 env (the
+owner approved evicting audio older than 12 h again: 4.6 GB freed).
+
+`experiments/tts_ab.py` voices 48 lines of the 38-minute drama with omni / khanh / f5 / f5 at
+its own length, from the same self-references and lengths; `tools/exp_jobs.py` turns its takes
+into job folders for `tools/listening_kit.py` and `tools/compare_jobs.py --dnsmos`.
+Results: pending (the Runpod balance ran out before the run).
