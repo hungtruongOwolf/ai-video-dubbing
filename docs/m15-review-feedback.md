@@ -230,3 +230,9 @@ voice; with it 2, but 10 are then squeezed into their room at 1.22-1.25x. Shorte
 the LLM fixed some English lines and broke Japanese ones (cut off 1 -> 5), so it was reverted.
 Open: English lines need more time than the plan gives OmniVoice (`units_per_s` 4.2 for en, or
 its voices' silence pad).
+
+The 38-minute drama dubbed again with the cut-off retake (the video in `video dài.dub-m15`):
+lines ending at full voice 19 -> 7 (the same measure as above, on the placed clips), "Giờ sao
+rồi?" and "Em không cần" no longer among them (the second voiced from a retake given more
+time; 4 lines are). The tempo counts take 0.01 of slack: the re-timing sits at its 0.9 floor
+by design and millisecond rounding put 25 lines at 0.895-0.899; 2 lines are under 0.89.
