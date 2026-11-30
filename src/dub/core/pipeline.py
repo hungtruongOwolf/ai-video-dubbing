@@ -1398,12 +1398,8 @@ async def run_job(
                         )
                     qa, synth, trimmed, check_words = best
                     natural = pred if synth.exact else trimmed.dur_ms
-                    # M15: the voice itself would play faster than timing.phrase_rate allows
-                    # (a retake given more time after a cut-off one, squeezed back into its
-                    # room: 10 of 20 English lines at 1.22-1.25x): shorten the words instead
-                    squeezed = fit.stretch > t.phrase_rate[1] + 1e-3
                     if (
-                        (fit.rate > p95 or squeezed)
+                        fit.rate > p95
                         and count_units(text, tgt_lp.speech_unit) > NO_REWRITE_UNITS
                         and profile.llm_rewrite
                         and rewrites < profile.max_rewrites
@@ -1411,11 +1407,8 @@ async def run_job(
                     ):
                         rewrites += 1
                         # A shorter line must not break the forms of address: keep the old
-                        # one (and stop rewriting) when the rewrite does. Squeezed: as many
-                        # units as fit at phrase_rate's ceiling (rewrite() asks for
-                        # cur * p95 / rate)
-                        rate = max(fit.rate, p95 * fit.stretch / t.phrase_rate[1])
-                        new = await rewrite(text, rate)
+                        # one (and stop rewriting) when the rewrite does.
+                        new = await rewrite(text, fit.rate)
                         if new is None:
                             break
                         before_rewrite = (text, variant, pred, best, fit)
