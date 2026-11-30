@@ -13,6 +13,21 @@ chains:
 calibration:
   - "The weather is lovely today, so let's go for a walk."
   - "Thank you all for listening to this story."
+# Neutral sentences each voice says from its actor's clip; of those that sound English and
+# pass the other checks, the two closest to the actor become its English reference
+# (voice.self_ref). Cloned from a Vietnamese narrator's clip, OmniVoice spoke English to the
+# very end of every length it was given (cut off on 29 of 40 takes at the planned length, 12
+# of 40 at 1.5x; a native English voice: 0 at every length) and read numbers in Vietnamese
+# (experiments/en_cut.py).
+self_ref:
+  - "I already told you, this is not as simple as it looks."
+  - "Mom just called and said we are all going home for dinner this weekend."
+  - "Just get some rest, and let me take care of everything."
+  - "I got home late yesterday because I had to stay and finish some work."
+  - "I will stop by your place this afternoon, so please wait for me."
+  - "The whole team is meeting at eight tomorrow morning at the office."
+  - "I left the keys on the table, so remember to lock the door."
+  - "He has been working here for more than ten years now."
 # Laughter, cries and fillers (haha, oh, uh-huh, hmm): such a line keeps its original
 # audio. Not hi/hey/yes/no: words to translate.
 interjections: '(?:o+h+|a+h+|u+h+|u+m+|h+m+|m+h*m+|e+h+|h+u+h+|(?:ha)+h?|(?:he)+h?|w+o+w+|w+h+o+a+|o+w+|o+u+c+h+|u+g+h+|a+w+|o+o+p+s+|a+r+g+h+)+'
