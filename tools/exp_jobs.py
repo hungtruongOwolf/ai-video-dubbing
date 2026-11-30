@@ -39,6 +39,7 @@ def main() -> None:
         d = a.out / arm
         d.mkdir(parents=True, exist_ok=True)
         (d / "units.json").write_text(json.dumps(us, ensure_ascii=False), encoding="utf-8")
+        (d / "metrics.json").write_text("{}", encoding="utf-8")  # compare_jobs reads one
         print(f"{arm}: {len(us)} lines -> {d}")
 
 

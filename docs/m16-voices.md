@@ -60,4 +60,27 @@ owner approved evicting audio older than 12 h again: 4.6 GB freed).
 `experiments/tts_ab.py` voices 48 lines of the 38-minute drama with omni / khanh / f5 / f5 at
 its own length, from the same self-references and lengths; `tools/exp_jobs.py` turns its takes
 into job folders for `tools/listening_kit.py` and `tools/compare_jobs.py --dnsmos`.
-Results: pending (the Runpod balance ran out before the run).
+### Results (48 lines of the zh drama's 3-minute eval excerpt, one seed)
+
+The 38-minute drama's self-references were evicted by the gc, so the lines come from the eval
+excerpt (`zh-drama`, dubbed the same day). Same translations, prompts (the Vietnamese
+self-references) and requested lengths (the dub's clip, + 250 ms for OmniVoice's lead silence).
+
+| Engine | CER | p(vi) | sim_ratio | cut off | speech / dub clip | DNSMOS OVRL |
+|---|---|---|---|---|---|---|
+| the dub's own clips (OmniVoice) | - | - | - | - | - | 3.038 |
+| omni: OmniVoice | 0.010 | 0.877 | 0.733 | 4 | 1.04 | 3.039 |
+| khanh: KhanhTTS | 0.022 | 0.874 | 0.759 | 0 | 1.05 | 3.055 |
+| f5: F5 Vietnamese 6000 h | 0.043 | 0.924 | 0.754 | 3 | 0.78 | 2.852 |
+| f5_free: F5 at its own length | 0.074 | 0.880 | 0.768 | 10 | 0.70 | 2.750 |
+
+- F5 sounds the most Vietnamese to Whisper (p(vi) +0.05) but says more words wrong and its
+  audio scores 0.19 lower on DNSMOS; asked for the dub's length it leaves ~22% of it silent
+  (its own reading is 30% shorter than the dub's clips).
+- KhanhTTS is OmniVoice within noise on every measure (likeness +0.026, no cut-off, DNSMOS
+  +0.016).
+- Two bugs on the way: the fork's DiT defaults to the v1 architecture (F5 spoke fluent
+  Vietnamese of other words, CER 0.99, until `text_mask_padding: False, pe_attn_head: 1`), and
+  its numpy<=1.26.4 pin needs datasets 3.6 / pyarrow 17.
+- Naturalness is the owner's call: a blind rating kit (14 lines x 3 engines, 3 hidden
+  repeats; key in dub-workspace/kits/giong-moi.key.json). Pending.
