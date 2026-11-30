@@ -96,6 +96,11 @@ class PodConfig:
     # and started only on a pod rented with this on (`dub up --candidates`, `dub exp
     # --candidates`), off the network volume: a normal dub never pays for them in disk or time.
     candidates: bool = False
+    # No GPU of the list in stock (the volume pins the data center): try the list again every
+    # capacity_retry_s for up to this long. Nothing is billed while waiting. 2026-11-30: every
+    # GPU of the list was out in EU-RO-1 and a dub started from a chat failed at once.
+    capacity_wait_minutes: float = 15
+    capacity_retry_s: float = 60
     mps: bool = False  # M6 experiment: run the GPU workers under CUDA MPS
 
     @classmethod
@@ -474,34 +479,59 @@ def pod_up(
                 f"[up] no Runpod secret '{cfg.claude_secret}': translation with claude_cli will "
                 "not work on the pod (see docs/m1-gpu-pod.md)"
             )
-        errors = []
-        for gpu in gpus or cfg.gpus:
-            try:
-                pod = api.create_pod(pod_body(cfg, gpu, ref, token, has_secret, has_hf))
-            except RemoteError as e:
-                errors.append(f"{gpu}: {e}")
-                if any(h in str(e).lower() for h in CAPACITY_HINTS):
-                    log(f"[up] {gpu}: no capacity, trying the next GPU")
-                    continue
-                raise
-            state = PodState(
-                pod_id=pod["id"],
-                url=f"https://{pod['id']}-{cfg.port}.proxy.runpod.net",
-                token=token,
-                gpu=gpu,
-                ref=ref,
-                cost_per_hr=pod.get("cost"),
-            )
-            state.save(ws_root)
-            log(
-                f"[up] created pod {state.pod_id} on {gpu} "
-                f"at ${state.cost_per_hr}/h, code {ref[:8]}"
-            )
-            break
-        else:
-            raise RemoteError("no GPU available right now:\n  " + "\n  ".join(errors))
+        pod, gpu = create_with_retry(
+            api, lambda g: pod_body(cfg, g, ref, token, has_secret, has_hf), gpus or cfg.gpus,
+            cfg.capacity_wait_minutes, cfg.capacity_retry_s, log,
+        )  # fmt: skip
+        state = PodState(
+            pod_id=pod["id"],
+            url=f"https://{pod['id']}-{cfg.port}.proxy.runpod.net",
+            token=token,
+            gpu=gpu,
+            ref=ref,
+            cost_per_hr=pod.get("cost"),
+        )
+        state.save(ws_root)
+        log(f"[up] created pod {state.pod_id} on {gpu} at ${state.cost_per_hr}/h, code {ref[:8]}")
     wait_ready(state, log, wait_minutes, until=until)
     return state
+
+
+def create_with_retry(
+    api: Runpod,
+    body_for: Callable[[str], dict],
+    gpus: list[str],
+    wait_minutes: float,
+    retry_s: float,
+    log: Callable[[str], None] = print,
+    sleep: Callable[[float], None] = time.sleep,
+    now: Callable[[], float] = time.time,
+) -> tuple[dict, str]:
+    """Create the pod on the first GPU of the list in stock; when none is, try the list again
+    every retry_s for up to wait_minutes. Errors other than capacity are raised at once."""
+    deadline = now() + wait_minutes * 60
+    rounds = 0
+    while True:
+        errors = []
+        for gpu in gpus:
+            try:
+                return api.create_pod(body_for(gpu)), gpu
+            except RemoteError as e:
+                errors.append(f"{gpu}: {e}")
+                if not any(h in str(e).lower() for h in CAPACITY_HINTS):
+                    raise
+                if rounds == 0:
+                    log(f"[up] {gpu}: no capacity, trying the next GPU")
+        rounds += 1
+        if now() + retry_s > deadline:
+            raise RemoteError(
+                f"no GPU available (tried {rounds} time(s) over {wait_minutes:g} min):\n  "
+                + "\n  ".join(errors)
+            )
+        if rounds == 1:
+            log(f"[up] no GPU of the list in stock: trying again every {retry_s:g} s for up to "
+                f"{wait_minutes:g} min (nothing is billed while waiting)")  # fmt: skip
+        sleep(retry_s)
 
 
 def wait_ready(

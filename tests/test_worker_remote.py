@@ -681,3 +681,42 @@ def test_two_threads_never_load_models_at_once(monkeypatch):
     for t in threads:
         t.join()
     assert peak[0] == 1
+
+
+def test_no_gpu_in_stock_tries_the_list_again_until_one_is():
+    calls = []
+
+    class Api:
+        def create_pod(self, body):
+            calls.append(body["gpu"])
+            if len(calls) < 5:  # two rounds of two GPUs out of stock, then one
+                raise remote.RemoteError("HTTP 400: There are no longer any instances available")
+            return {"id": "p1"}
+
+    clock = [0.0]
+    pod, gpu = remote.create_with_retry(
+        Api(), lambda g: {"gpu": g}, ["A", "B"], wait_minutes=15, retry_s=60,
+        log=lambda _: None, sleep=lambda s: clock.__setitem__(0, clock[0] + s),
+        now=lambda: clock[0],
+    )  # fmt: skip
+    assert pod == {"id": "p1"} and gpu == "A" and calls == ["A", "B", "A", "B", "A"]
+    assert clock[0] == 120  # waited twice, billed nothing
+
+    class Never:
+        def create_pod(self, body):
+            raise remote.RemoteError("no longer any instances available")
+
+    clock[0] = 0.0
+    with pytest.raises(remote.RemoteError, match="tried 3 time"):
+        remote.create_with_retry(Never(), lambda g: {"gpu": g}, ["A"], wait_minutes=2,
+                                 retry_s=60, log=lambda _: None,
+                                 sleep=lambda s: clock.__setitem__(0, clock[0] + s),
+                                 now=lambda: clock[0])  # fmt: skip
+
+    class Broken:
+        def create_pod(self, body):
+            raise remote.RemoteError("HTTP 401: bad key")
+
+    with pytest.raises(remote.RemoteError, match="401"):  # not a stock problem: at once
+        remote.create_with_retry(Broken(), lambda g: {"gpu": g}, ["A"], 15, 60,
+                                 log=lambda _: None, sleep=lambda s: None)  # fmt: skip
