@@ -13,7 +13,8 @@ profiles:
 timing:
   variant_window: 0.08         # a variant predicted within ±8% of the slot "fits"
   safe_ratio: [0.85, 1.10]     # E3: exact engine at 0.85x-1.10x of the natural rate (CER rises beyond 1.1x)
-  min_rate: 0.8                # never ask an exact engine to read slower than 0.8x the average rate
+  min_rate: 0.8                # never slower than 0.8x the average rate: asked of an exact engine, a
+                               # take that comes out slower sped up to it, and M11 not below it
   # time stretch: atempo (WSOLA). rubberband (transients=smooth) lowered DNSMOS OVRL by 0.40-0.56
   # on 80 lines of a drama (robotic, noisy); atempo did not
   stretch_engine: atempo

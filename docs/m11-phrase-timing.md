@@ -103,7 +103,11 @@ longer had been read at down to 0.55x). The drama again, same translations:
 | Lines read slower than 0.7x / 0.8x the average rate | 24 / 55 | 0 / 32 |
 
 The 32 lines still under 0.8x (0.73 at the lowest) come out longer than asked: the voice's own
-silence is added to the request. VieNeu and OmniVoice score the same at the same line length
+silence is added to the request. Since then a take read slower than `min_rate` is sped up to it
+after trimming: no OmniVoice line under 0.8x on the drama, measured on the final audio. The
+re-timing does not slow the take's speech past the line's length at `min_rate` either
+(`PhraseReq.speech_max_ms`; see
+[accent-references.md](accent-references.md#in-the-pipeline-voiceself_ref)). VieNeu and OmniVoice score the same at the same line length
 (VieNeu's lower mean comes from voicing the short lines, which DNSMOS scores lower for both).
 Statements ending in a level or falling tone rise by more than 1.5 semitones at their end in
 13% of the lines, with either engine and either reference, before and after: not the stretch

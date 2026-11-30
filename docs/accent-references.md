@@ -69,37 +69,38 @@ one is used as it is; a delivery clip without one is voiced as its speaker's ref
 engines with `caps.ref_accent` (OmniVoice) use them. The job writes `self_refs.json` (every
 candidate and its checks) and `metrics.self_refs`.
 
-A/B on the whole drama (`experiments/self_ref_ab.py`, DNSMOS on the laptop): two final-profile
+A/B on the whole drama (`experiments/self_ref_ab.py`, DNSMOS on the laptop): final-profile
 jobs with the same translations (every LLM call from the cache), measured on the 484 dubbed
-clips that went into each dub:
+clips that went into each dub. The third column adds the rate floor that came after (below):
 
-| | Chinese references (before) | Vietnamese self-references |
-|---|---:|---:|
-| p(vi), lines of 1.5 s or more (246) | 0.913 | 0.982 |
-| ... of them with p(vi) < 0.9 | 32 (13%) | 5 (2%) |
-| any line heard as another language | 87 | 62 |
-| back-check CER (mean) | 0.025 | 0.015 |
-| lines failing the QA gate | 16 | 5 |
-| voice similarity to the actor (sim_ratio, mean) | 0.895 | 0.857 |
-| ... p10 of the job | 0.722 | 0.674 |
-| closest of the 11 speakers is its own | 88% | 89% |
-| gender heard as cast | 93% | 93% |
-| DNSMOS OVRL / SIG / BAK | 2.831 / 3.313 / 3.625 | 2.856 / 3.308 / 3.680 |
-| pitch follows the source (f0 corr) | 0.093 | 0.169 |
-| emotion follows the source (cos / label match) | 0.140 / 0.133 | 0.114 / 0.157 |
-| lines starting more than 50 ms off their slot | 18 | 27 |
-| lines read slower than `timing.min_rate` 0.8 (under 0.75) | 32 (8) | 43 (13) |
+| | Chinese references (before) | Vietnamese self-references | ... and the rate floor (now) |
+|---|---:|---:|---:|
+| p(vi), lines of 1.5 s or more (239 / 246 / 238) | 0.913 | 0.982 | 0.985 |
+| ... of them with p(vi) < 0.9 | 32 (13%) | 5 (2%) | 3 (1%) |
+| any line heard as another language | 87 | 62 | 62 |
+| back-check CER (mean) | 0.025 | 0.015 | 0.015 |
+| lines failing the QA gate | 16 | 5 | 5 |
+| voice similarity to the actor (sim_ratio, mean) | 0.895 | 0.857 | 0.857 |
+| ... p10 of the job | 0.722 | 0.674 | 0.667 |
+| closest of the 11 speakers is its own | 88% | 89% | 89% |
+| gender heard as cast | 93% | 93% | 93% |
+| DNSMOS OVRL / SIG / BAK | 2.831 / 3.313 / 3.625 | 2.856 / 3.308 / 3.680 | 2.847 / 3.300 / 3.677 |
+| pitch follows the source (f0 corr) | 0.093 | 0.169 | 0.185 |
+| emotion follows the source (cos / label match) | 0.140 / 0.133 | 0.114 / 0.157 | 0.121 / 0.163 |
+| lines starting more than 50 ms off their slot (onset error p95) | 18 (20 ms) | 27 (80 ms) | 24 (50 ms) |
+| lines read slower than `timing.min_rate` 0.8, as the timing measures them | 32 | 43 | 0 |
+| OmniVoice lines slower than 0.8 on the final audio (`experiments/slow_lines.py`) | 11 | 7 | 0 |
 
-Per speaker, lines of 1.5 s or more, before -> after:
+Per speaker, lines of 1.5 s or more, before -> now:
 
 | Speaker | Lines | p(vi) | p(vi) < 0.9 | similarity |
 |---|---:|---|---|---|
-| S2 | 60 | 0.923 -> 0.987 | 10% -> 2% | 0.950 -> 0.889 |
-| S5 | 53 | 0.927 -> 0.996 | 11% -> 0% | 0.893 -> 0.889 |
+| S2 | 60 | 0.923 -> 0.993 | 10% -> 0% | 0.950 -> 0.891 |
+| S5 | 53 | 0.927 -> 0.997 | 11% -> 0% | 0.893 -> 0.891 |
 | S1 | 34 | 0.950 -> 0.999 | 6% -> 0% | 0.950 -> 0.885 |
-| S4 | 20 | 0.866 -> 0.998 | 30% -> 0% | 0.964 -> 0.887 |
-| S10 | 14 | 0.793 -> 0.791 | 29% -> 29% | 0.761 -> 0.787 |
-| S7 | 9 | 0.977 -> 0.998 | 11% -> 0% | 0.765 -> 0.795 |
+| S4 | 20 | 0.866 -> 0.998 | 30% -> 0% | 0.964 -> 0.884 |
+| S10 | 14 | 0.793 -> 0.796 | 29% -> 29% | 0.761 -> 0.785 |
+| S7 | 9 | 0.977 -> 0.998 | 11% -> 0% | 0.765 -> 0.794 |
 
 S10 has no self-reference: its voice is close to S5's and S4's, and no sentence was closer to
 it than to them by 0.02. Lines under 1.5 s are left out of the p(vi) rows: Whisper's language
@@ -119,6 +120,30 @@ The design came from two earlier A/B runs of the same jobs:
 Building them (60 clips x 8 sentences, each checked) took 3.3-3.9 min on the RTX PRO 4500 with
 the translation cached; in a fresh run they are built while the LLM translates.
 
-Not done: the remaining slow lines are S2's (6 -> 25 under 0.8, mostly 0.77-0.80, most with
-the actor's pauses put in): its pad, calibrated on the Chinese clip, is too long for its
-self-reference. A blind listening test of the two dubs.
+Slow lines. With the self-references, 43 lines read slower than `timing.min_rate` (S2: 6 ->
+25, mostly 0.77-0.80). The pad was not too long: the takes voiced from a self-reference carry
+less silence than those from the Chinese clip (S2's speech came out 18 ms shorter than planned
+at the median, against 60 ms), and many lines are planned right at the limit: S2's 25 slow
+ones came out 24 ms longer than planned at the median. A take read slower than
+`min_rate` is now sped up to it after trimming (`timing.fit_unit`, atempo; 1.03x at the
+median, 1.15x at most). Measured on the final audio, pauses of 250 ms or more left out
+(`experiments/slow_lines.py`): no OmniVoice line under 0.8 (0.803 at the lowest; 11 before
+the self-references, 7 with them); those 41 sped-up lines scored DNSMOS OVRL +0.027 against
+their slower takes. The 25 lines under 0.8 left are VieNeu's (the engine without duration
+control voices the lines of 1-5 syllables), the same clips in all three dubs: a lone
+"Không." lasts 300-600 ms against 213 ms at the average rate, and short lines read at the
+average rate were understood 67% of the time against 96% at 1.6x longer (M8).
+
+The "now" column also had M11 kept from slowing a piece of a line below `min_rate`, with the
+floor taken from the line's placed rate (`min_rate / rate`). That rate counts the TTS's own
+pauses as speech: the floor held back 85 re-timed lines, none of which read slower than 0.82
+on the audio before, sped them up from 1.03 to 1.10 at the median and lowered their OVRL by
+0.07 (the dub's from 2.856 to 2.847). M11's floor now measures the take's speech instead
+(`PhraseReq.speech_max_ms`: the line at `min_rate`, silences shorter than the actor's pauses
+joined in, as `slow_lines.py` measures it); judging by their audio with the self-references
+alone (0.82 at the slowest), it should not bind on those 85 lines. Not run on the drama yet:
+the network volume was full (each dub of it leaves a 436 MB mix behind).
+
+Not done: the drama with M11's corrected floor; a blind listening test (a kit of 24 lines, the
+dub before against now in a random order with the actor's line, was handed to the user; no
+results yet).

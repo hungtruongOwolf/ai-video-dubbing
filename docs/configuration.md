@@ -138,7 +138,8 @@ them must not rise at its end
 
 Two timing settings guard the sound of the voice: `timing.stretch_engine: atempo` (the
 rubberband stretch made voices robotic) and `timing.min_rate: 0.8` (an exact engine is never
-asked to read slower than 0.8x the average rate).
+asked to read slower than 0.8x the average rate, a take that comes out slower is sped up to it,
+and M11 does not slow a take's speech past it to meet the actor's phrases).
 
 ## Cast corrections
 
