@@ -35,8 +35,13 @@ fetch = [
     "yt-dlp[default,curl-cffi]==2026.10.26",
 ]
 
+# Laptop side: `dub mcp`, the MCP server Claude Code / Claude Desktop call (dub.mcp).
+mcp = [
+    "mcp>=2.3,<3",
+]
+
 [tool.uv]
-default-groups = ["dev", "ocr", "fetch"]
+default-groups = ["dev", "ocr", "fetch", "mcp"]
 
 [build-system]
 requires = ["hatchling"]

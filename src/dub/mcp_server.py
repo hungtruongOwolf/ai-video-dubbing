@@ -1,0 +1,210 @@
+"""The MCP server (stdio): Claude Code, Claude Desktop or any MCP client dubs videos with tools.
+
+    uv run --directory <repo> dub mcp
+
+Each tool runs the `dub` CLI of this checkout as a subprocess (the stdio transport owns this
+process's stdout: nothing the pipeline prints may reach it) or reads its files. A dub takes
+minutes to an hour, so `dub_start` launches it in the background (dub.runs) and the client
+follows it with `dub_progress`. The pod is the user's own Runpod account and the translation
+their own Claude plan: the instructions ask the client to confirm the price first.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+from dub import runs
+
+INSTRUCTIONS = """\
+Dubs videos into another language (mostly Chinese dramas into Vietnamese) with the
+ai-video-dubbing pipeline, on a GPU pod rented on the user's Runpod account (about $0.6-0.9/h;
+a 40-minute video takes ~25 min, a cached re-render 5-12 min). Rules:
+- Before dub_start, tell the user the price and how long, and get their yes.
+- Follow a dub with dub_progress every few minutes (it does not need to be watched closely).
+- When it is done: give the video and subtitle paths and the review lines (job_report), then
+  call pod_down and say what the day cost.
+- A user correcting translated lines: find each line (find_lines), understand the rule behind
+  the correction, record it with lesson_add (the reason as a general rule), then re-render
+  with dub_start (only the changed lines are redone).
+- Problems with the machine or the account: setup_check says what is missing and the fix.
+"""
+
+
+def repo_root() -> Path:
+    """The checkout this server runs from (src/dub/mcp_server.py -> the repository)."""
+    return Path(__file__).resolve().parents[2]
+
+
+def workspace() -> Path:
+    return repo_root() / "dub-workspace"
+
+
+def cli(*args: str, timeout: float = 900) -> tuple[int, str]:
+    """`dub ARGS` in this checkout, its output captured (never this process's stdout)."""
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
+    cmd = [sys.executable, "-c", "from dub.cli import main; raise SystemExit(main())", *args]
+    try:
+        p = subprocess.run(cmd, cwd=repo_root(), env=env, capture_output=True, text=True,  # noqa: S603
+                           encoding="utf-8", errors="replace", timeout=timeout,
+                           stdin=subprocess.DEVNULL)  # fmt: skip
+    except subprocess.TimeoutExpired:
+        return 124, f"timed out after {timeout:.0f} s"
+    out = (p.stdout + ("\n" + p.stderr if p.stderr.strip() else "")).strip()
+    return p.returncode, out[-6000:]
+
+
+def job_dir(job: str) -> Path:
+    """A job folder from its name (dub-workspace/jobs/<name>) or its path."""
+    p = Path(job)
+    if not p.is_absolute():
+        if not re.fullmatch(r"[\w.\-]+", job):
+            raise ValueError(f"not a job name: {job!r}")
+        p = workspace() / "jobs" / job
+    if not (p / "units.json").exists():
+        raise ValueError(f"no job at {p}")
+    return p
+
+
+def find_in_job(job: str, text: str, limit: int = 8) -> list[dict[str, Any]]:
+    """Dubbed lines whose dub text or source text contains `text` (case-insensitive)."""
+    rows = json.loads((job_dir(job) / "units.json").read_text(encoding="utf-8"))
+    q = text.casefold().strip()
+    out = []
+    for r in rows:
+        u, p, tr = r["unit"], r.get("placement") or {}, r.get("translation") or {}
+        hay = " ".join([u.get("text", ""), p.get("text", ""), tr.get("target", "")]).casefold()
+        if q and q in hay:
+            out.append({
+                "unit_id": u["id"], "time_s": round(u["start_ms"] / 1000, 1),
+                "speaker": u.get("speaker"), "source": u.get("text"), "dubbed": p.get("text"),
+                "listener": tr.get("listener"), "self_term": tr.get("self_term"),
+                "other_term": tr.get("other_term"),
+            })  # fmt: skip
+            if len(out) >= limit:
+                break
+    return out
+
+
+def build() -> Any:
+    from mcp.server import MCPServer
+    from mcp.types import ToolAnnotations
+
+    read = ToolAnnotations(read_only_hint=True, open_world_hint=False)
+    server = MCPServer("ai-dubbing", instructions=INSTRUCTIONS)
+
+    @server.tool(annotations=read)
+    def setup_check() -> str:
+        """Check this machine and the Runpod account (tools, API key, volume, Claude secret);
+        each missing item comes with its fix."""
+        return cli("setup", timeout=120)[1]
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True))
+    def status() -> dict:
+        """The GPU pod (running or not, its price so far), its workers, and the dubs started
+        here recently with their state."""
+        code, text = cli("status", timeout=120)
+        recent = [{k: p.get(k) for k in ("id", "video", "to", "state", "stage", "minutes")}
+                  for p in map(runs.progress, runs.recent(workspace()))]  # fmt: skip
+        return {"pod": text, "recent_dubs": recent}
+
+    @server.tool(annotations=ToolAnnotations(destructive_hint=False, open_world_hint=True))
+    def dub_start(video: str, to: str = "vi", out_dir: str | None = None,
+                  profile: str = "final") -> dict:  # fmt: skip
+        """Start dubbing a video (a file path or a link) into `to` (vi, en, ...; several:
+        "vi,en") on the rented GPU pod. COSTS MONEY (~$0.6-0.9/h): confirm with the user first.
+        Returns a run id at once; follow it with dub_progress. out_dir: where the dubbed video
+        goes (default: next to the source)."""
+        if not re.match(r"https?://", video) and not Path(video).expanduser().exists():
+            raise ValueError(f"no such file: {video}")
+        run = runs.start(workspace(), repo_root(), video, to, profile, out_dir)
+        return {"run_id": run.id, "log": run.log, "next": "dub_progress(run_id) in a few minutes"}
+
+    @server.tool(annotations=read)
+    def dub_progress(run_id: str | None = None) -> dict:
+        """State of a dub started with dub_start (the latest if no id): the pipeline stage and
+        its last log lines; when done, the video, subtitles, measures and review lines."""
+        recent = runs.recent(workspace(), 1)
+        run = runs.load(workspace(), run_id) if run_id else (recent[0] if recent else None)
+        if run is None:
+            return {"state": "none", "note": "no dub started from here yet"}
+        p = runs.progress(run)
+        if p["state"] == "done" and p.get("job_dir"):
+            p["report"] = runs.job_summary(Path(p["job_dir"]))
+        return p
+
+    @server.tool(annotations=read)
+    def job_report(job: str) -> dict:
+        """Measures and the lines worth a listen of a finished dub. job: the job folder's name
+        (dub-workspace/jobs/<name>, printed by dub_progress) or its path."""
+        return runs.job_summary(job_dir(job))
+
+    @server.tool(annotations=read)
+    def find_lines(job: str, text: str, limit: int = 8) -> list:
+        """Find dubbed lines of a job by a piece of their dubbed or source text: unit id, time,
+        speaker, source, dubbed wording, who speaks to whom. Use before lesson_add."""
+        return find_in_job(job, text, limit)
+
+    @server.tool(annotations=ToolAnnotations(destructive_hint=False, idempotent_hint=True))
+    def lesson_add(video: str, src_text: str, bad: str, good: str, why: str,
+                   src_lang: str = "zh", tgt_lang: str = "vi", unit_id: str | None = None,
+                   scene: str | None = None) -> str:  # fmt: skip
+        """Record a reviewer's correction of a translated line so later translations of this
+        language pair follow it. why: the rule behind it, stated so it holds beyond this line.
+        Never invent a correction the user did not make."""
+        args = ["lessons", "add", video, "--from", src_lang, "--to", tgt_lang,
+                "--src-text", src_text, "--bad", bad, "--good", good, "--why", why]  # fmt: skip
+        if unit_id:
+            args += ["--unit", unit_id]
+        if scene:
+            args += ["--scene", scene]
+        return cli(*args, timeout=60)[1]
+
+    @server.tool(annotations=ToolAnnotations(destructive_hint=True, idempotent_hint=True))
+    def pod_down() -> str:
+        """Terminate the GPU pod (the network volume and its cache stay) and report today's
+        spend. Call it when the dubs are done."""
+        return "\n".join(cli(c, timeout=180)[1] for c in ("down", "billing"))
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True))
+    def billing(days: int = 1) -> str:
+        """Runpod spend per day over the last `days` days (pods, storage)."""
+        return cli("billing", "--days", str(max(1, min(31, days))), timeout=60)[1]
+
+    return server
+
+
+def serve() -> None:
+    build().run("stdio")
+
+
+DESKTOP_KEY = "ai-dubbing"
+
+
+def desktop_config_path() -> Path:
+    if sys.platform == "win32":
+        return Path(os.environ["APPDATA"]) / "Claude" / "claude_desktop_config.json"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "Claude" / (
+            "claude_desktop_config.json")  # fmt: skip
+    return Path.home() / ".config" / "Claude" / "claude_desktop_config.json"
+
+
+def desktop_entry(uv: str, repo: Path) -> dict:
+    return {"command": uv, "args": ["run", "--directory", str(repo), "dub", "mcp"]}
+
+
+def install_desktop(path: Path, uv: str, repo: Path) -> Path:
+    """Add (or update) this server in Claude Desktop's config, keeping everything else."""
+    cfg = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    cfg.setdefault("mcpServers", {})[DESKTOP_KEY] = desktop_entry(uv, repo)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        path.with_suffix(".json.bak").write_text(path.read_text(encoding="utf-8"), "utf-8")
+    path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+    return path

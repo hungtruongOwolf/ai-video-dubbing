@@ -53,7 +53,13 @@ uv run dub exp experiments/X.py --fetch results/X.json -- ARGS   # an experiment
 uv run dub lessons add|list|harvest --from zh --to vi ...        # reviewer corrections
 uv run python tools/compare_jobs.py A=JOB_DIR B=JOB_DIR [--dnsmos]
 uv run python tools/listening_kit.py --video V --job A=DIR --job B=DIR --out DIR
+uv run dub mcp [--register | --install-desktop | --print-config]   # the MCP server
+uv run dub up --candidates            # a pod with the candidate engines (status: candidate)
 ```
+
+The plugin (`claude-plugin/`, marketplace in `.claude-plugin/`) gives other chats the MCP
+tools of `src/dub/mcp_server.py` and a `dub` skill; background dubs are `dub.runs`
+(`dub-workspace/runs/`). Check the server with `uv run python tools/mcp_smoke.py [--plugin]`.
 
 Tests: `uv run python -c "import pytest; raise SystemExit(pytest.main(['-q']))"` (on this
 Windows machine `uv run pytest` has exited silently); lint: `uv run ruff check src tests tools`

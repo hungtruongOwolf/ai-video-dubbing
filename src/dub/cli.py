@@ -228,6 +228,19 @@ def build_parser() -> argparse.ArgumentParser:
     bl = sub.add_parser("billing", help="what the Runpod account spent, per day")
     bl.add_argument("--days", type=int, default=1)
 
+    mc = sub.add_parser(
+        "mcp",
+        help="the MCP server (stdio) for Claude Code / Claude Desktop (dub.mcp_server)",
+        description="Without options: serve MCP on stdio (an MCP client starts it: `uv run "
+        "--directory <repo> dub mcp`). --install-desktop adds it to Claude Desktop's config "
+        "(a .bak copy is kept); restart Claude Desktop after.",
+    )
+    mc.add_argument("--install-desktop", action="store_true")
+    mc.add_argument("--register", action="store_true",
+                    help="remember this checkout for the plugin's launcher")  # fmt: skip
+    mc.add_argument("--print-config", action="store_true",
+                    help="print the mcpServers entry for any MCP client")  # fmt: skip
+
     su = sub.add_parser(
         "setup",
         help="check this machine and the Runpod account; create what is missing when asked",
@@ -682,6 +695,30 @@ def cmd_exp(a) -> int:
     return code
 
 
+def cmd_mcp(a) -> int:
+    from dub import mcp_server as ms
+
+    if a.register:
+        home = Path.home() / ".config" / "ai-dubbing" / "home"
+        home.parent.mkdir(parents=True, exist_ok=True)
+        home.write_text(str(ms.repo_root()), encoding="utf-8")
+        print(f"the ai-dubbing plugin will run {ms.repo_root()} (written to {home})")
+    if a.install_desktop or a.print_config:
+        import shutil
+
+        uv = shutil.which("uv") or "uv"  # absolute: Claude Desktop may not have the shell's PATH
+        entry = {ms.DESKTOP_KEY: ms.desktop_entry(uv, ms.repo_root())}
+        if a.print_config:
+            print(json.dumps({"mcpServers": entry}, indent=2, ensure_ascii=False))
+        if a.install_desktop:
+            path = ms.install_desktop(ms.desktop_config_path(), uv, ms.repo_root())
+            print(f"added '{ms.DESKTOP_KEY}' to {path}; quit and reopen Claude Desktop")
+    if a.register or a.install_desktop or a.print_config:
+        return 0
+    ms.serve()
+    return 0
+
+
 def cmd_billing(a) -> int:
     from dub import remote
 
@@ -939,6 +976,7 @@ def main(argv: list[str] | None = None) -> int:
         "eval": cmd_eval,
         "exp": cmd_exp,
         "billing": cmd_billing,
+        "mcp": cmd_mcp,
         "setup": cmd_setup,
         "demo": cmd_demo,
         "doctor": cmd_doctor,

@@ -36,12 +36,36 @@ Details: [docs/roadmap.md](docs/roadmap.md).
 
 ## New machine, new Runpod account
 
-`uv sync --extra ocr`, then `uv run dub setup`: it checks ffmpeg, git, the Claude CLI, your
-`RUNPOD_API_KEY`, a network volume and the Claude secret, and creates the last two when you ask
+`uv sync` (its default groups include OCR, links and MCP), then `uv run dub setup`: it checks
+ffmpeg, git, the Claude CLI, your `RUNPOD_API_KEY`, a network volume and the Claude secret,
+and creates the last two when you ask
 (`--create-volume --data-center <id>`, priced first; `--claude-token-stdin` after
 `claude setup-token`). Then `uv run dub up` and `uv run dub eval --save-baseline`. With Claude
 Code, `CLAUDE.md` and the skills in `.claude/skills/` (dub-video, apply-review, measure-change,
 listening-kit, pod-ops, setup) carry the working rules and procedures.
+
+## From Claude Code anywhere, or Claude Desktop (plugin + MCP)
+
+`dub mcp` is an MCP server (stdio) with the tools a chat needs: `dub_start` (a dub in the
+background, it returns at once), `dub_progress`, `job_report` (measures and the lines worth a
+listen), `find_lines` and `lesson_add` (a reviewer's corrections), `pod_down`, `billing`,
+`status`, `setup_check`. It runs this checkout's CLI, so set the checkout up first (above).
+
+- **Claude Code plugin** (the MCP server and a `dub` skill), from this checkout:
+  ```
+  uv run dub mcp --register          # tells the plugin where the checkout is
+  claude plugin marketplace add ./
+  claude plugin install ai-dubbing@ai-video-dubbing
+  ```
+  or from GitHub: `/plugin marketplace add hungtruongOwolf/ai-video-dubbing`, then
+  `/plugin install ai-dubbing@ai-video-dubbing` (still needs a checkout and `--register`).
+- **Claude Desktop**: `uv run dub mcp --install-desktop` adds the server to
+  `claude_desktop_config.json` (a `.bak` copy is kept); quit and reopen Claude Desktop.
+- **Any other MCP client**: `uv run dub mcp --print-config` prints the `mcpServers` entry.
+- Check it without a client: `uv run python tools/mcp_smoke.py [--plugin]`.
+
+ChatGPT can only reach MCP servers on the internet (no local stdio): it would need this server
+behind HTTPS with authentication (it can rent GPUs on your account), so it is not offered.
 
 ## Quick start (laptop, no GPU, no cost)
 

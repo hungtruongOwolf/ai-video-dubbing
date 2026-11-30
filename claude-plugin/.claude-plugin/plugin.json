@@ -1,0 +1,8 @@
+{
+  "name": "ai-dubbing",
+  "version": "0.1.0",
+  "description": "Dub videos into other languages (Chinese dramas into Vietnamese, any-to-any) with the ai-video-dubbing pipeline on your own Runpod GPU: start a dub, follow it, get the video and the lines worth a listen, teach the translator your corrections.",
+  "homepage": "https://github.com/hungtruongOwolf/ai-video-dubbing",
+  "license": "MIT",
+  "keywords": ["dubbing", "tts", "translation", "video", "runpod", "mcp"]
+}

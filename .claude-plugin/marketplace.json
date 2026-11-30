@@ -1,0 +1,11 @@
+{
+  "name": "ai-video-dubbing",
+  "owner": {"name": "ai-video-dubbing"},
+  "plugins": [
+    {
+      "name": "ai-dubbing",
+      "source": "./claude-plugin",
+      "description": "Dub videos with the ai-video-dubbing pipeline on your own Runpod GPU (MCP tools + a skill)."
+    }
+  ]
+}
