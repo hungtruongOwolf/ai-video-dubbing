@@ -61,7 +61,34 @@ async def main() -> int:
             res = await s.call_tool(name, args)
             bad += bool(res.is_error)
             print(f"\n== {name} {'ERROR' if res.is_error else 'ok'}\n{text_of(res)}")
+        if a.dub:
+            bad += await dub(s, a.dub, a.to, a.out_dir)
     return 1 if bad else 0
+
+
+async def dub(s, video: str, to: str, out_dir: str | None) -> int:
+    """dub_start, then dub_progress(wait_minutes=10) until it ends, job_report, pod_down."""
+    res = await s.call_tool("dub_start", {"video": video, "to": to, "out_dir": out_dir})
+    if res.is_error:
+        print("dub_start ERROR", text_of(res))
+        return 1
+    run_id = json.loads(res.content[0].text)["run_id"]
+    print(f"\n== dub_start ok: run {run_id}", flush=True)
+    while True:
+        res = await s.call_tool("dub_progress", {"run_id": run_id, "wait_minutes": 10})
+        p = json.loads(res.content[0].text)
+        print(f"   {p['minutes']} min: {p['state']} | {p.get('stage')}", flush=True)
+        if p["state"] != "running":
+            break
+    keys = ("state", "exit", "video_file", "subtitles", "job_dir")
+    print(json.dumps({k: p.get(k) for k in keys}, ensure_ascii=False, indent=1))
+    if p.get("report"):
+        print(json.dumps(p["report"], ensure_ascii=False, indent=1)[:1500])
+    else:
+        print("\n".join(p["last_lines"][-8:]))
+    res = await s.call_tool("pod_down", {})
+    print("\n== pod_down", "ERROR" if res.is_error else "ok", "\n" + text_of(res))
+    return 0 if p["state"] == "done" else 1
 
 
 if __name__ == "__main__":
