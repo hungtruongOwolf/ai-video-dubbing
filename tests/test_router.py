@@ -137,16 +137,17 @@ def test_a_take_with_an_accent_is_retried_by_the_accent_route(cfg):
     assert Router(c, profile="final").route("tts.synthesize", {"tgt_lang": "vi"}).rule_id is None
 
 
-def test_short_vietnamese_lines_go_to_vieneu(cfg):
-    rule = next(r for r in cfg.dub.routes["tts.synthesize"] if r.id == "short-line-vi")
+def test_short_vietnamese_lines_go_to_omnivoice(cfg):
+    # M15: with the self-references OmniVoice says short lines best (heard exactly 82% against
+    # VieNeu's 55% from the Chinese clip, experiments/short_accent.py); VieNeu had them since M8
     from dub.core.router import rule_matches
 
-    assert rule_matches(rule, {"tgt_lang": "vi", "line.units": 3, "unit.slot_ms": 1200})
-    assert not rule_matches(rule, {"tgt_lang": "vi", "line.units": 7, "unit.slot_ms": 1200})
-    assert not rule_matches(rule, {"tgt_lang": "es", "line.units": 3, "unit.slot_ms": 1200})
-    # M10: a long slot goes to OmniVoice, which plans the length (VieNeu left it half silent)
-    assert not rule_matches(rule, {"tgt_lang": "vi", "line.units": 3, "unit.slot_ms": 3600})
-    assert not rule_matches(rule, {"tgt_lang": "vi"})  # length unknown: the usual chain
+    facts = {"tgt_lang": "vi", "line.units": 3, "unit.slot_ms": 1200}
+    first = next(r for r in cfg.dub.routes["tts.synthesize"] if rule_matches(r, facts))
+    assert first.id == "short-line" and first.require == {"duration_control": "exact"}
+    assert cfg.providers["omnivoice"].caps.duration_control == "exact"
+    # the accent retry still voices with VieNeu, now from the Vietnamese self-reference
+    assert cfg.providers["vieneu_v3_turbo"].caps.ref_accent
 
 
 def test_op_params_apply_to_their_op_only(cfg):

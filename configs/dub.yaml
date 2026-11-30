@@ -146,6 +146,12 @@ routes:
     # M10: only in slots up to 1.6 s. VieNeu has no length control: in longer slots its short
     # lines filled under 70% of the slot (24 of the drama's 90 lines outside 0.7-1.2), while
     # OmniVoice plans them at 1.6x their linear length (understood 96% at 4-6 syllables, M8).
-    - {id: short-line-vi, when: {tgt_lang: vi, line.units: {lte: 6}, unit.slot_ms: {lte: 1600}}, use: [vieneu_v3_turbo]}
+    # M15 (experiments/short_accent.py, 100 of the drama's short lines x 2 seeds): with the
+    # self-references (which came after M8), OmniVoice says them best. Heard exactly by the
+    # back-check: VieNeu from the Chinese clip (this route) 55%, VieNeu from the self-reference
+    # 68%, OmniVoice from it 82%, a native voice 84%; CER 0.134 / 0.081 / 0.039 / 0.025; like
+    # the actor 0.632 / 0.600 / 0.726. The reviewer heard the accent ("đớt") in short lines.
+    # Off: short lines go to OmniVoice, planned at 1.6x their linear length (short_boost).
+    # - {id: short-line-vi, when: {tgt_lang: vi, line.units: {lte: 6}, unit.slot_ms: {lte: 1600}}, use: [vieneu_v3_turbo]}
     - {id: short-line, when: {unit.slot_ms: {lt: 1300}}, require: {duration_control: exact}}
     - {id: weak-asr,   when: {unit.asr_conf: {lt: 0.6}}, require: {needs_ref_text: false}}

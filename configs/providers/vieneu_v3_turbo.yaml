@@ -25,6 +25,10 @@ caps:
   duration_control: none       # autoregressive: the timing ladder picks variants and stretches
   max_out_s: 30
   needs_ref_text: false
+  # M15: it carries the reference's accent too: on 100 short lines of the zh drama, cloning
+  # the actor's Chinese clip CER 0.134 (heard exactly 55%), cloning the Vietnamese
+  # self-reference CER 0.081 (68%), likeness 0.632 -> 0.600 (experiments/short_accent.py)
+  ref_accent: true
   sample_rate: 48000
 limits: {max_concurrency: 16, max_batch: 8}   # M10: lines queued at the worker run as one batch per voice
 license: Apache-2.0
