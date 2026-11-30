@@ -38,13 +38,16 @@ def test_a_finished_job_gives_its_measures_and_review_lines(tmp_path):
         {"qa_passed": 0.98, "cut_off": 2, "unused": 1}), encoding="utf-8")  # fmt: skip
     (tmp_path / "report.md").write_text(
         "# Job report\n\n## Residual risks\n\nResidual risks: 2 of 9 lines worth a listen.\n\n"
-        "-  12.0 s `u1` risk 3: Được.\n-  40.5 s `u2` risk 2: Không.\n\n## Calls per op\n- x\n",
+        "-  12.0 s `u1` risk 3: Được.\n-  40.5 s `u2` risk 2: Không.\n- ... 3 more in units.json\n"
+        "\n- Calls: 594 (cache hits: 593)\n- Sentences: 12, dub units: 13\n\n## Calls per op\n",
         encoding="utf-8",
     )
     s = runs.job_summary(tmp_path)
     assert s["metrics"] == {"qa_passed": 0.98, "cut_off": 2}
     assert s["review"]["summary"].startswith("Residual risks: 2 of 9")
-    assert [ln.split("`")[1] for ln in s["review"]["lines"]] == ["u1", "u2"]
+    lines = s["review"]["lines"]
+    assert [ln.split("`")[1] for ln in lines[:2]] == ["u1", "u2"]
+    assert lines[2:] == ["... 3 more in units.json"]  # not the call counts under them
 
 
 def test_run_ids_cannot_name_other_files(tmp_path):

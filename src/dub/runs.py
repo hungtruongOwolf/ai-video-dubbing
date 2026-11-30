@@ -133,7 +133,8 @@ def job_summary(job_dir: Path, risks: int = 15) -> dict:
     if report.exists():
         text = report.read_text(encoding="utf-8")
         sec = text.split("## Residual risks", 1)[-1].split("\n## ", 1)[0]
-        rows = [ln[2:].strip() for ln in sec.splitlines() if ln.startswith("- ")]
+        rows = [ln[2:].strip() for ln in sec.splitlines()  # the lines, not the call counts
+                if re.match(r"-\s+[\d.]+ s `", ln) or ln.startswith("- ... ")]  # fmt: skip
         head = [ln.strip() for ln in sec.splitlines() if ln.startswith("Residual risks")]
         out["review"] = {"summary": head[0] if head else "", "lines": rows[:risks]}
     return out

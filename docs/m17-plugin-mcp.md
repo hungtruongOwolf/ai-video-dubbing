@@ -38,6 +38,13 @@ Claude Desktop").
   Code for this checkout's path ("couldn't be checked").
 - A fresh `claude -p` in another folder used `status`, `billing` and `find_lines` and answered
   correctly (pod off, the day's spend, the line's source and wording).
+- A whole dub through the plugin's server (`tools/mcp_smoke.py --plugin --dub`, the 2-minute
+  cartoon excerpt): `dub_start` returned at once; the first try failed because no GPU of the
+  list was in stock in EU-RO-1 (fixed: `dub up` now tries the list again every 60 s for up to
+  15 min, nothing billed while waiting); the second got a pod in the first round, one
+  `dub_progress(wait_minutes=10)` call returned `done` after 2.3 min with the video, the
+  subtitles, the measures and the one line worth a listen; `pod_down` terminated the pod.
+  (The review list also carried the report's call counts: fixed.)
 
 ## Not done
 
@@ -45,5 +52,6 @@ Claude Desktop").
   authentication (its tools rent GPUs on the owner's account) and an upload path for videos.
 - **Claude Desktop** is not installed on the owner's laptop: `--install-desktop` is covered by a
   unit test (the merge), not by a session.
-- A full dub started from a chat has not been run yet (it costs a pod hour); the pieces it uses
-  (`dub run --remote`, the background runner, the log parser) are each tested.
+- A model in a chat deciding on its own to start a paid dub: not run unattended (a headless
+  session told "the user agreed" was refused by the harness, rightly). The owner's first dub
+  from a chat is that test.
