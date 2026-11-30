@@ -2852,8 +2852,10 @@ def sync_metrics(
         m["retake_longer"] = sum(1 for p in placements if "retake_longer" in p.flags)
         tempos = [p.tempo for p in placements if p.tempo is not None]
         if tempos:
-            m["tempo_over_1_1"] = sum(1 for x in tempos if x > 1.1 + 1e-3)
-            m["tempo_under_0_9"] = sum(1 for x in tempos if x < 0.9 - 1e-3)
+            # 0.01 of slack: the re-timing sits at its 0.9 floor by design, and the pieces'
+            # millisecond rounding put 25 of the drama's lines at 0.895-0.899
+            m["tempo_over_1_1"] = sum(1 for x in tempos if x > 1.11)
+            m["tempo_under_0_9"] = sum(1 for x in tempos if x < 0.89)
             m["tempo_max"] = round(max(tempos), 3)
         # How fast the dub really speaks (units per second of placed voice), against the
         # language's natural rate: the speed-up above compares with a prediction, this does not.

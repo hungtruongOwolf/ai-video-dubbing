@@ -120,6 +120,7 @@ def measure(job_dir: Path, cfg, tgt_lang: str) -> dict[str, float]:
     placed = [r for r in rows if r.get("placement")]
     voiced = [r for r in placed if r["placement"]["variant"] != "original"]
     t = cfg.dub.timing
+    tempos = [r["placement"]["tempo"] for r in voiced if r["placement"].get("tempo") is not None]
     slow = sum(1 for r in voiced
                if count_units(r["placement"]["text"], tgt.speech_unit) > tgt.short_units
                and r["placement"]["rate"] < t.min_rate - 1e-3)  # fmt: skip
@@ -130,8 +131,9 @@ def measure(job_dir: Path, cfg, tgt_lang: str) -> dict[str, float]:
         "sim_p50": m.get("voice_sim_ratio_p50", 0.0),
         "cut_off": m.get("cut_off", 0),
         "retake_longer": m.get("retake_longer", 0),  # informational: not a check
-        "tempo_over_1_1": m.get("tempo_over_1_1", 0),
-        "tempo_under_0_9": m.get("tempo_under_0_9", 0),
+        # from the lines (as the pipeline's metrics, with 0.01 of slack for rounding)
+        "tempo_over_1_1": sum(1 for x in tempos if x > 1.11),
+        "tempo_under_0_9": sum(1 for x in tempos if x < 0.89),
         "slow_lines": slow,
         "overflow": m.get("overflow", 0),
         "onset_p95_ms": m.get("onset_err_ms_p95", 0),

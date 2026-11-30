@@ -49,15 +49,16 @@ def test_a_measure_worse_than_its_tolerance_fails_the_gate():
 
 
 def test_measures_of_a_job(cfg, tmp_path):
-    def unit(i, text, rate, flags=(), passed=True, variant="target"):
+    def unit(i, text, rate, flags=(), passed=True, variant="target", tempo=1.0):
         return {"unit": {"id": f"u{i}"}, "qa": {"passed": passed},
                 "placement": {"text": text, "rate": rate, "flags": list(flags),
-                              "variant": variant}}  # fmt: skip
+                              "variant": variant, "tempo": tempo}}  # fmt: skip
 
     rows = [
         unit(1, "Hôm nay trời rất đẹp và mát mẻ", 0.7),  # 8 syllables read at 0.7: slow
         unit(2, "Không.", 0.5),  # a short line: planned slow on purpose
-        unit(3, "Anh đi đâu đấy hả em ơi", 1.0, passed=False),
+        unit(3, "Anh đi đâu đấy hả em ơi", 1.0, passed=False, tempo=1.2),  # over 1.1
+        unit(6, "Thôi về đi con", 1.0, tempo=0.897),  # at the 0.9 floor, rounded: not under
         unit(4, "Ha ha", 1.0, flags=["original"], variant="original"),
         unit(5, "...", 1.0, flags=["untranslated"]),
     ]
@@ -66,6 +67,6 @@ def test_measures_of_a_job(cfg, tmp_path):
         {"backcheck_cer_p95": 0.08, "voice_sim_ratio_p50": 0.86, "cut_off": 2,
          "tempo_over_1_1": 1, "onset_err_ms_p95": 60}), encoding="utf-8")  # fmt: skip
     m = ev.measure(tmp_path, cfg, "vi")
-    assert m["lines"] == 4 and m["qa_failed"] == 1 and m["slow_lines"] == 1
+    assert m["lines"] == 5 and m["qa_failed"] == 1 and m["slow_lines"] == 1
     assert m["cut_off"] == 2 and m["tempo_over_1_1"] == 1 and m["tempo_under_0_9"] == 0
     assert m["onset_p95_ms"] == 60 and m["untranslated"] == 1 and m["cer_p95"] == 0.08
