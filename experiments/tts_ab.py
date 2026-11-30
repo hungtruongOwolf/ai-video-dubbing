@@ -97,7 +97,8 @@ def main() -> None:
     # by speaker in proportion and by length class
     cands = [u for u in units if u.get("placement") and u["placement"]["variant"] != "original"
              and not re.search(r"\d", u["placement"]["text"])
-             and u["unit"]["speaker"] in main_ref and prompt_for(u)]  # fmt: skip
+             and u["unit"]["speaker"] in main_ref and prompt_for(u)
+             and cas.exists(prompt_for(u)[0])]  # its prompt still in the CAS (gc)  # fmt: skip
     rng = random.Random(20261130)
     rng.shuffle(cands)
     groups = defaultdict(list)

@@ -1,6 +1,9 @@
 # F5-TTS Vietnamese (f5_vi_vivoice, candidate): the checkpoint author's fork of f5-tts 1.0.1,
 # pinned. torch 2.8 (cu128 wheels, Blackwell) from the shared uv cache, not the fork's 2.4.
 f5-tts @ git+https://github.com/nguyenthienhy/F5-TTS-Vietnamese@e74db9d5a5e521bb930490e7cd7912438bf7ae84
+# The fork pins numpy<=1.26.4; the newest datasets/pyarrow need NumPy 2 (ImportError at load)
+datasets==3.6.0
+pyarrow==17.0.0
 torch==2.8.0
 torchaudio==2.8.0
 soundfile
