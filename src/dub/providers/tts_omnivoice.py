@@ -14,6 +14,8 @@ is batched with (up to float rounding) and the same as when it runs alone.
 
 Manifest params:
     model / revision: Hugging Face repo and commit
+    cache_dir: download the weights there (a candidate: the pod's container disk, outside the
+        network volume's quota; downloaded again on each new pod)
     num_step: diffusion steps (32 = quality, 16 = fast drafts)
 """
 
@@ -83,7 +85,13 @@ class OmniVoiceTTS:
         kwargs: dict[str, Any] = {"device_map": "cuda:0", "dtype": torch.float16}
         if p.get("revision"):
             kwargs["revision"] = p["revision"]
-        self.model = OmniVoice.from_pretrained(p.get("model", "k2-fsa/OmniVoice"), **kwargs)
+        model = p.get("model", "k2-fsa/OmniVoice")
+        if p.get("cache_dir"):  # a candidate's weights on the pod's own disk, not the volume
+            from huggingface_hub import snapshot_download
+
+            model = snapshot_download(model, revision=kwargs.pop("revision", None),
+                                      cache_dir=p["cache_dir"])  # fmt: skip
+        self.model = OmniVoice.from_pretrained(model, **kwargs)
         self.accepts = set(inspect.signature(self.model.generate).parameters)
         _install_sampler()
         # One tiny generation so CUDA kernels are compiled and cached now, not on the first

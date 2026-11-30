@@ -17,6 +17,7 @@ Manifest params:
     repo / revision / ckpt / vocab: the Hugging Face files (vocab: the repo's `config*.json`
         files are the character vocabularies, one per checkpoint)
     nfe_step, cfg_strength, sway: the sampler (the author's defaults: 32, 2.0, -1.0)
+    cache_dir: where the checkpoint is downloaded (a candidate: the pod's container disk)
 """
 
 from __future__ import annotations
@@ -64,7 +65,8 @@ class F5TTS:
         p = ctx.params
 
         def get(name: str) -> str:
-            return hf_hub_download(p["repo"], name, revision=p.get("revision"))
+            return hf_hub_download(p["repo"], name, revision=p.get("revision"),
+                                   cache_dir=p.get("cache_dir"))  # fmt: skip
 
         self.model = load_model(DiT, DIT, get(p["ckpt"]), vocab_file=get(p["vocab"]),
                                 device="cuda")  # fmt: skip

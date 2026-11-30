@@ -13,6 +13,7 @@ preload: false        # loaded on first use: no VRAM or boot time while it is on
 libs: [omnivoice, torch]
 weights: {hf: kjanh/KhanhTTS-OmniVoice, revision: 20d056b8ea5d8d578b4cbaf1f703012fa3798a84}
 params:
+  cache_dir: /root/hf-candidates   # outside the network volume's quota (it is full)
   model: kjanh/KhanhTTS-OmniVoice
   revision: 20d056b8ea5d8d578b4cbaf1f703012fa3798a84
   num_step: 32

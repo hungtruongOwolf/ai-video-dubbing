@@ -14,6 +14,7 @@ preload: false
 libs: [f5_tts, torch]
 weights: {hf: hynt/F5-TTS-Vietnamese-ViVoice, revision: 57ebac495a15cbbe7f8eff2f7e42df5320995105}
 params:
+  cache_dir: /root/hf-candidates   # outside the network volume's quota (it is full)
   repo: hynt/F5-TTS-Vietnamese-ViVoice
   revision: 57ebac495a15cbbe7f8eff2f7e42df5320995105
   ckpt: model_last_6000h.pt
