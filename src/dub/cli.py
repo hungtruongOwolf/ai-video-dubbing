@@ -205,6 +205,37 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--parallel", type=int, default=3, help="cases dubbed at once")
     _common(ev)
 
+    xp = sub.add_parser(
+        "exp",
+        help="run an experiment script on the GPU pod and download its results",
+        description="Runs `python SCRIPT ARGS` from the pod's checkout (the pushed HEAD) with "
+        "DUB_EXP_DATA=/workspace/dub/experiments; jobs are in ../ws/jobs/<job dir>. "
+        "Example: dub exp experiments/self_ref_ab.py --fetch results/self_ref_ab.json "
+        "-- --a ../ws/jobs/X --b ../ws/jobs/Y",
+    )
+    xp.add_argument("script", help="path in the repository, e.g. experiments/slow_lines.py")
+    xp.add_argument("args", nargs="*", help="the script's arguments (after --)")
+    xp.add_argument("--fetch", action="append", default=[],
+                    help="a file it writes, relative to DUB_EXP_DATA (repeatable)")  # fmt: skip
+    xp.add_argument("--out", type=Path, default=None, help="default: <workspace>/exp")
+    _common(xp)
+
+    bl = sub.add_parser("billing", help="what the Runpod account spent, per day")
+    bl.add_argument("--days", type=int, default=1)
+
+    su = sub.add_parser(
+        "setup",
+        help="check this machine and the Runpod account; create what is missing when asked",
+        description="Without flags it only checks. --create-volume rents storage (a monthly "
+        "charge, priced before it is created); --claude-token-stdin stores the token printed "
+        "by `claude setup-token` as a Runpod secret.",
+    )
+    su.add_argument("--create-volume", action="store_true")
+    su.add_argument("--data-center", default=None, help="for --create-volume, e.g. EU-RO-1")
+    su.add_argument("--size-gb", type=int, default=50)
+    su.add_argument("--claude-token-stdin", action="store_true")
+    _common(su)
+
     rv = sub.add_parser("review", help="open the review page: listen, fix lines, re-render")
     _video_args(rv)
     _cookie_args(rv)
@@ -620,6 +651,71 @@ def cmd_eval(a) -> int:
                        parallel=a.parallel)  # fmt: skip
 
 
+def cmd_exp(a) -> int:
+    from dub import exp, remote
+
+    cfg_dir = a.config_dir or default_config_dir()
+    ws_root = a.workspace.resolve()
+    try:
+        state = remote.pod_up(remote.PodConfig.load(cfg_dir), ws_root, cfg_dir.parent,
+                              until="ready")  # fmt: skip
+        api = remote.Runpod(remote.runpod_key())
+        code, _ = exp.run(api, state.pod_id, remote.Dubd(state.url, state.token), a.script,
+                          a.args, a.fetch, (a.out or ws_root / "exp").resolve())  # fmt: skip
+    except remote.RemoteError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 4
+    print(f"[exp] exit code {code}; the pod stops itself after its idle minutes (or dub down)")
+    return code
+
+
+def cmd_billing(a) -> int:
+    from dub import remote
+
+    data = remote.Runpod(remote.runpod_key()).billing("day", max(1, a.days))
+    tot = data.get("metadata", {}).get("totals", {})
+    parts = {k.removesuffix("Amount"): v for k, v in tot.items() if k.endswith("Amount") and v}
+    for rec in data.get("records", []):
+        print(f"{rec.get('startTime', '')[:10]}  ${rec.get('totalAmount', 0):.2f}")
+    print(f"total ${tot.get('totalAmount', 0):.2f} over {a.days} day(s): "
+          + ", ".join(f"{k} ${v:.2f}" for k, v in parts.items() if k != "total"))  # fmt: skip
+    return 0
+
+
+def cmd_setup(a) -> int:
+    from dub import remote
+    from dub import setup as su
+
+    cfg_dir = a.config_dir or default_config_dir()
+    repo_root = cfg_dir.parent
+    report = su.Report()
+    su.local_tools(report)
+    su.repo_state(report, repo_root)
+    token = None
+    if a.claude_token_stdin:
+        import getpass
+
+        token = getpass.getpass("token from `claude setup-token` (not shown): ").strip() or None
+    pod_cfg = remote.PodConfig.load(cfg_dir)
+    try:
+        api = remote.Runpod(remote.runpod_key())
+    except remote.RemoteError as e:
+        report.add("RUNPOD_API_KEY", False, str(e), "set RUNPOD_API_KEY (Runpod console > "
+                   "Settings > API Keys) in your environment")  # fmt: skip
+        api = None
+    if api is not None:
+        su.account(report, api, repo_root, pod_cfg.claude_secret or "claude_code_oauth_token",
+                   create_volume=a.create_volume, data_center=a.data_center,
+                   size_gb=a.size_gb, claude_token=token)  # fmt: skip
+    print("\n".join(report.lines()))
+    if report.ok:
+        print(
+            "\nready: `dub up`, then `dub run VIDEO --to vi --remote --profile final`; "
+            "`dub eval --save-baseline` once, `dub eval` before changes go to a full video"
+        )
+    return 0 if report.ok else 1
+
+
 def _unit_ids(units_json: Path) -> list[str]:
     try:
         return [r["unit"]["id"] for r in json.loads(units_json.read_text(encoding="utf-8"))]
@@ -820,6 +916,9 @@ def main(argv: list[str] | None = None) -> int:
         "review": cmd_review,
         "lessons": cmd_lessons,
         "eval": cmd_eval,
+        "exp": cmd_exp,
+        "billing": cmd_billing,
+        "setup": cmd_setup,
         "demo": cmd_demo,
         "doctor": cmd_doctor,
         "schema": cmd_schema,

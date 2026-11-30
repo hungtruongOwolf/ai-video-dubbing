@@ -177,6 +177,31 @@ class Runpod:
     def delete_pod(self, pod_id: str) -> None:
         self._call("DELETE", f"/pods/{pod_id}")
 
+    def exec(self, pod_id: str, command: list[str], timeout_s: int = 20,
+             cwd: str | None = None) -> dict[str, Any]:  # fmt: skip
+        """Run a command inside the pod (no SSH): stdout, stderr, exitCode, timedOut. A
+        command still running at `timeout_s` (25 at most) keeps running in the pod."""
+        body: dict[str, Any] = {"command": command, "timeoutSeconds": max(1, min(25, timeout_s))}
+        if cwd:
+            body["cwd"] = cwd
+        return self._call("POST", f"/pods/{pod_id}/exec", body)
+
+    def billing(self, bucket: str = "day", last_n: int = 1) -> dict[str, Any]:
+        """Spend per bucket (pods, storage, serverless...) and the totals over them."""
+        return self._call("GET", f"/billing?bucketSize={bucket}&lastN={last_n}")
+
+    def network_volumes(self) -> list[dict[str, Any]]:
+        data = self._call("GET", "/network-volumes") or {}
+        return list(data.get("networkVolumes", []))
+
+    def create_network_volume(self, name: str, size_gb: int, data_center: str) -> dict[str, Any]:
+        return self._call("POST", "/network-volumes",
+                          {"name": name, "size": size_gb, "dataCenter": data_center})  # fmt: skip
+
+    def create_secret(self, name: str, value: str) -> None:
+        """The value is write-only on Runpod: never read back, never logged here."""
+        self._call("POST", "/account/secrets", {"name": name, "value": value})
+
     def secret_names(self) -> set[str]:
         try:
             data = self._call("GET", "/account/secrets")
