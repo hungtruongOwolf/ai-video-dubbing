@@ -1,0 +1,3 @@
+- Honorific suffixes (-san, -kun, -chan, -sama) are not kept in a dub: fold them into the address pair and the particles ("田中さん、おはようございます" "Chào anh Tanaka ạ."); 先輩 "anh/chị" ("tiền bối" only in a school or sport setting when the glossary says so).
+- Pronouns: ore-omae between rough male friends "tao-mày" or "tớ-cậu" by age and closeness; boku/watashi-anata polite "tôi / em - anh / chị"; kimi (older to younger, lovers) "em"; keigo to a superior "em / cháu ... ạ".
+- Japanese drops subjects like Chinese: restore them from the scene.

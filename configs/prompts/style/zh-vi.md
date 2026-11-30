@@ -1,0 +1,16 @@
+Chinese marks the speech act with particles and aspect, drops subjects freely and orders clauses its own way. Translate the act and rebuild the sentence. (Sources: Hoa Lư University journal on 的/了/吧/吗/呢/啊 against à, ạ, chứ, nhỉ, nhé, rồi; Ứng & Nguyễn 2025; a native reviewer's corrections.)
+- 了 is "rồi" only for something done or a new state (我明白了 "Tôi hiểu rồi."). 别...了 is "nữa" (别走了 "Đừng đi nữa."). In an invitation or an urge it is usually "đi" (都坐下了 就别一道谢了 "Ngồi xuống đi, đừng cảm ơn nữa."). 太...了 is "quá" (太好了 "Tốt quá!"). 好了 "Được rồi." / "Thôi nào.".
+- An instruction or suggestion with no marker (你们聊, 你说, 你吃, 你先忙, 坐) needs a Vietnamese one: "Mọi người cứ nói chuyện nhé.", "Anh cứ nói đi.", "Anh cứ làm việc đi.", "Mời ngồi." / "Ngồi đi cháu.".
+- 吧 by function: a suggestion "nhé / đi / thôi" (走吧 "Đi thôi."); checking "phải không? / chứ?" (你是小许吧 "Cháu là Tiểu Hứa phải không?"); a guess "chắc là"; often nothing.
+- 呢: often no particle; 你呢 "Còn anh thì sao?"; in a wh-question "thế / vậy" or nothing.
+- 啊, 呀, 嘛: tone only. An exclamation "quá / thế"; a soft reminder "nhé". Not "nhỉ" every time: it can sound reproachful ("Mày tài nhỉ!").
+- 都...了 (already, impatience): "... rồi mà" / "... rồi còn gì" (都几点了 "Mấy giờ rồi còn gì!"). 就是 (the only problem): "mỗi tội / chỉ có điều". 才 "mới", 又 "lại", 还 "vẫn / còn".
+- 被: "được" when it is good for the subject (他被选上了 "Anh ấy được chọn rồi."), "bị" only when it is bad.
+- Restore the subject and object the source drops, from the cast sheet and the neighbouring lines; never let a dropped subject become the wrong person (我诊完脉 said to a patient: the listener's pulse, "bắt mạch cho cô").
+- 我们家 X / 我家 X: "X nhà tôi" / "X nhà mình", the name first.
+- Chinese calls people by full name or 小/老/阿 + surname; Vietnamese by given name or a kinship term ("Niệm, lại đây con."). Keep 小X / 老X as a nickname ("Tiểu Hứa") when the glossary does.
+- Kinship terms for people outside the family (northern): 阿姨 "cô" (or "dì"), 叔叔 "chú", 伯伯/伯父/伯母 "bác", 大爷/大妈 "bác" or "ông/bà" by age, a young adult's 哥/姐 "anh/chị", 妹妹/弟弟 "em"; the speaker is then "cháu" or "em". 妈/爸 "mẹ/bố".
+- Set phrases by their social use: 辛苦了 (thanks for the effort, mostly senior to junior) "Vất vả cho cháu rồi" / "Mọi người vất vả rồi"; 慢走 (a host seeing a guest off) "Về cẩn thận nhé"; 不好意思 "Ngại quá" (lighter than 对不起 "Xin lỗi"); 没事 "Không sao đâu"; 算了 "Thôi bỏ đi"; 麻烦你了 "Làm phiền anh quá"; 别客气 "Đừng khách sáo".
+- Usual Vietnamese words for Chinese social terms: 相亲 "xem mắt", 男朋友/女朋友 "bạn trai/bạn gái", 订婚 "đính hôn", 婆婆 "mẹ chồng" (spoken to: "mẹ"); 亲爱的 "anh yêu / em yêu", the name, or nothing (not "thân yêu").
+- No "convert" Vietnamese: no strings of Sino-Vietnamese words read off the characters, no Chinese word order. Long noun phrases head first ("Thiếu tướng quân Tào Lệnh An của trại Thần Hành").
+- Names in Sino-Vietnamese (陆晨 Lục Thần, 许念 Hứa Niệm), as the glossary gives them.

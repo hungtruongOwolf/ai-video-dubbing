@@ -14,10 +14,14 @@ This module re-times a take from the signal only, with no new translation and no
 3. Each pause of the actor is matched to the take's silence at the same share of speech. The
    matching is monotonic (dynamic programming). A pause stays unmatched when no silence of the
    take is within `max_shift` of it.
-4. The take is cut at the matched silences. Each piece starts where its phrase starts and is
-   sped up or slowed down, within `rate_lo`..`rate_hi`, to end where the phrase ends. With
-   `speech_max_ms` (the line at timing.min_rate), never slowed so far that the take's speech
-   would last longer than that.
+4. The take is cut at the matched silences. The whole take plays at ONE rate, within
+   `rate_lo`..`rate_hi`: the rate at which its speech fills the actor's. Each piece starts
+   where its phrase starts, or right after the piece before; a piece that ends before its
+   phrase does leaves a longer pause, it is not slowed down to fill the phrase. Until
+   2026-11-30 each stretch between two matched pauses had its own rate (0.87-1.15): on the
+   38-minute drama the reviewer heard lines "fast in one place, slow in the next" (172
+   re-timed lines; their length changed by 0.74x-1.39x, p5-p95). With `speech_max_ms` (the
+   line at timing.min_rate), never slowed so far that the take's speech lasts longer.
 5. A silence of the take that matched no pause and is longer than `long_pause_ms` is shortened
    to `keep_pause_ms`: the actor speaks through it.
 The line keeps its onset (the timing fit placed it) and never ends later than `end_max_ms`.
@@ -121,8 +125,8 @@ def plan(
     long_pause_ms: int = 220,
     keep_pause_ms: int = 100,
     max_shift: float = 0.15,
-    rate_lo: float = 0.87,
-    rate_hi: float = 1.15,
+    rate_lo: float = 0.9,
+    rate_hi: float = 1.1,
     min_gap_ms: int = 60,
     speech_max_ms: int | None = None,
 ) -> Plan | None:
@@ -173,27 +177,45 @@ def plan(
     edges.append(max(voiced[-1][1], min(blocks[-1][1], end_max_ms)))
     targets = [(edges[2 * g], edges[2 * g + 1]) for g in range(len(groups))]
 
-    pieces: list[Piece] = []
-    prev_end = None
-    for group, (w0, w1) in zip(groups, targets, strict=True):
-        speech = sum(e - s for s, e in group)
-        pauses = keep_pause_ms * (len(group) - 1)
-        t0 = w0 if prev_end is None else max(w0, prev_end + min_gap_ms)
-        room = max(1, w1 - t0 - pauses)
-        rate = min(max(speech / room, rate_lo), rate_hi)
-        t = t0
-        for k, (s, e) in enumerate(group):
-            if k:
-                t += keep_pause_ms
-            out = round((e - s) / rate)
-            pieces.append(Piece(s, e, t, t + out))
-            t += out
-        prev_end = t
+    # one rate for the whole take: its speech over the actor's phrases (their pauses and the
+    # take's kept pauses left out)
+    speech = sum(e - s for g in groups for s, e in g)
+    kept = keep_pause_ms * sum(len(g) - 1 for g in groups)
+    room = sum(max(1, w1 - w0) for w0, w1 in targets) - kept
+    rate = min(max(speech / max(1, room), rate_lo), rate_hi)
+
+    def lay(rate: float) -> list[Piece]:
+        out: list[Piece] = []
+        prev_end = None
+        for group, (w0, _w1) in zip(groups, targets, strict=True):
+            t = w0 if prev_end is None else max(w0, prev_end + min_gap_ms)
+            for k, (s, e) in enumerate(group):
+                if k:
+                    t += keep_pause_ms
+                n = round((e - s) / rate)
+                out.append(Piece(s, e, t, t + n))
+                t += n
+            prev_end = t
+        return out
+
+    pieces = lay(rate)
+    while pieces[-1].out1 > end_max_ms and rate < rate_hi:  # faster, within the limit
+        rate = min(rate_hi, rate * 1.01)
+        pieces = lay(rate)
     if pieces[-1].out1 > end_max_ms:
         return None
     if all(abs(p.out0 - p.src0) < 20 and abs(p.out1 - p.src1) < 20 for p in pieces):
         return None
     return Plan(pieces, matched=len(pairs), shortened=len(shorten))
+
+
+def rate_bounds(stretch: float, phrase_rate: tuple[float, float]) -> tuple[float, float]:
+    """The rates the re-timing may play a take at, so that with the fit's stretch (> 1: the
+    take was sped up to its slot) the voice stays within `phrase_rate` of the TTS's own pace.
+    A take already sped up past the range is not sped up more, nor slowed back below 1."""
+    lo, hi = phrase_rate
+    s = stretch if stretch > 0 else 1.0
+    return min(1.0, lo / s), max(1.0, hi / s)
 
 
 def take_regions(audio: np.ndarray, sr: int, *, frame_ms: int = 10, below_db: float = 35.0,

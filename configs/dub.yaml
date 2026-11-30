@@ -28,7 +28,15 @@ timing:
   variant_room: true           # M14: the full wording when it fits the slot and its share of the pauses
   phrase_align: true           # M11: the take pauses where its actor pauses (ops/phrases.py)
   phrase_pause_ms: 250         # the actor's pauses shorter than this are not pauses
-  phrase_rate: [0.87, 1.15]    # how much a piece of the take may be slowed down / sped up
+  # the one rate a re-timed take plays at, against the TTS's own pace (stretch included). Was
+  # 0.87-1.15 per piece: the reviewer heard lines "fast in one place, slow in the next"
+  phrase_rate: [0.9, 1.1]
+  # The dub follows the actor's pace (dub.ops.pace): a line the actor says 1.45x faster than
+  # usual (anger) is written longer and read faster, (1.45)^0.7 = 1.30 -> 1.25 at most. Before,
+  # every line was planned at the average rate: the dub's rate did not follow the actor's at
+  # all on the 38-minute drama (correlation 0.02). min_rate stays the absolute floor
+  pace_follow: 0.7
+  pace_range: [0.85, 1.25]
 
 # QA gate for every dubbed take (see src/dub/ops/qa.py). Final renders try up to `takes` seeds.
 qa:

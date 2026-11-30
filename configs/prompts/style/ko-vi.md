@@ -1,0 +1,3 @@
+- 오빠/형 "anh", 언니/누나 "chị" (the Korean word marks the speaker's gender, Vietnamese does not); in a dub, convert them, do not keep "oppa/unnie".
+- name-씨 "anh / cô + name"; -님 titles become the Vietnamese title (사장님 "giám đốc").
+- When a couple drops honorifics (banmal), switch the Vietnamese pair at that line (anh-tôi becomes anh-em).

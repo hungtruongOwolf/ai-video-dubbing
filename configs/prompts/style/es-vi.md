@@ -1,0 +1,2 @@
+- tú between family, friends and peers: the close Vietnamese pair (anh-em, con-bố/mẹ, mày-tao); usted: the respectful pair (cháu-bác, em-anh/chị ... ạ, tôi-ông/bà).
+- señor / señora + surname "ông / bà + surname" ("¿Usted necesita algo, señora?" "Bà cần gì không ạ?").

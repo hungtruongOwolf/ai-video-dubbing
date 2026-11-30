@@ -173,6 +173,25 @@ def build_parser() -> argparse.ArgumentParser:
     e.add_argument("args", nargs="*")
     _common(e)
 
+    ls = sub.add_parser(
+        "lessons",
+        help="lines a reviewer corrected, taught to the translator (dub.ops.style)",
+        description="list | add | harvest. `add` records a correction said in chat; `harvest` "
+        "turns the lines re-written on the review page into lessons. The next run of a video "
+        "in this language pair translates again with them.",
+    )
+    ls.add_argument("action", choices=["list", "add", "harvest"])
+    ls.add_argument("video", type=Path, nargs="?", help="harvest: the video whose edits to take")
+    ls.add_argument("--from", dest="src", required=True, help="source language, e.g. zh")
+    ls.add_argument("--to", dest="tgt", required=True, help="target language, e.g. vi")
+    ls.add_argument("--src-text", help="add: the source line")
+    ls.add_argument("--bad", help="add: the wording the reviewer rejected")
+    ls.add_argument("--good", help="add: the reviewer's correction")
+    ls.add_argument("--why", help="add: the reason, as a rule that holds beyond this line")
+    ls.add_argument("--scene", help="add: who says it to whom")
+    ls.add_argument("--unit", help="add: the unit id")
+    _common(ls)
+
     rv = sub.add_parser("review", help="open the review page: listen, fix lines, re-render")
     _video_args(rv)
     _cookie_args(rv)
@@ -513,6 +532,60 @@ def cmd_edit(a) -> int:
     return 0
 
 
+def cmd_lessons(a) -> int:
+    from dub.contracts.v1 import Lesson
+    from dub.ops import style
+
+    root = load_config(a.config_dir).root
+    if a.action == "list":
+        for x in style.load_lessons(root, a.src, a.tgt):
+            print(style.render_lesson(x))
+        print(f"({style.lessons_path(root, a.src, a.tgt)})")
+        return 0
+    if a.action == "add":
+        if not (a.src_text and a.bad and a.good):
+            raise SystemExit("error: add needs --src-text, --bad and --good")
+        x = Lesson(
+            src=a.src_text,
+            bad=a.bad,
+            good=a.good,
+            why=a.why,
+            scene=a.scene,
+            video=a.video.name if a.video else None,
+            unit_id=a.unit,
+            by="reviewer (chat)",
+        )
+        ok = style.add_lesson(root, a.src, a.tgt, x)
+        print("added" if ok else "already there", "->", style.lessons_path(root, a.src, a.tgt))
+        return 0
+    # harvest: the review page's text edits of this video, against the newest job that has them
+    if not a.video:
+        raise SystemExit("error: harvest needs the video")
+    ws = Workspace.open(a.workspace.resolve())
+    edits = [e for e in EditStore.for_job(ws.root, audio_key_for(ws, a.video.resolve()), a.tgt)
+             .effective() if e.field == "text"]  # fmt: skip
+    if not edits:
+        print("no re-written lines for this video")
+        return 0
+    ids = {e.unit_id for e in edits}
+    jobs = sorted((ws.root / "jobs").glob("*/units.json"), key=lambda p: p.stat().st_mtime)
+    job = next((p.parent for p in reversed(jobs) if ids <= set(_unit_ids(p))), None)
+    if job is None:
+        raise SystemExit("error: no job of this video in the workspace")
+    n = sum(style.add_lesson(root, a.src, a.tgt, x)
+            for x in style.harvest(job, edits, a.video.name))  # fmt: skip
+    print(f"{n} new lesson(s) from {len(edits)} edit(s) ({job.name}) ->",
+          style.lessons_path(root, a.src, a.tgt))  # fmt: skip
+    return 0
+
+
+def _unit_ids(units_json: Path) -> list[str]:
+    try:
+        return [r["unit"]["id"] for r in json.loads(units_json.read_text(encoding="utf-8"))]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
 def cmd_review(a) -> int:
     from dub.review.server import serve_review
 
@@ -704,6 +777,7 @@ def main(argv: list[str] | None = None) -> int:
         "get": cmd_get,
         "edit": cmd_edit,
         "review": cmd_review,
+        "lessons": cmd_lessons,
         "demo": cmd_demo,
         "doctor": cmd_doctor,
         "schema": cmd_schema,

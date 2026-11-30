@@ -194,11 +194,16 @@ class TimingCfg(Cfg):
     # M14: a wording fits when it fits the line's room (the slot and its share of the pauses
     # around it): the full wording before the short one
     variant_room: bool = True
-    # M11: a take pauses where its actor pauses (dub.ops.phrases): pieces of the take cut at
-    # its silences, each sped up or slowed down within phrase_rate
+    # M11: a take pauses where its actor pauses (dub.ops.phrases): the take cut at its
+    # silences and played at one rate, within phrase_rate of the TTS's own pace (the fit's
+    # stretch included)
     phrase_align: bool = True
     phrase_pause_ms: int = 250  # the actor's pauses shorter than this are not pauses
-    phrase_rate: tuple[float, float] = (0.87, 1.15)
+    phrase_rate: tuple[float, float] = (0.9, 1.1)
+    # A line is planned at the actor's pace in it (dub.ops.pace): (their rate in the line /
+    # their median rate) ** pace_follow, within pace_range; 0 = every line at the average rate
+    pace_follow: float = 0.7
+    pace_range: tuple[float, float] = (0.85, 1.25)
 
 
 class QaCfg(Cfg):
@@ -258,6 +263,10 @@ class TranslateCfg(Cfg):
     # that loses or changes the meaning is corrected, or dropped when nothing shorter keeps it
     check_short: bool = True
     check_short_items: int = 60  # lines per call
+    # the language pair's style guides and the reviewer's corrections in the translator's and
+    # the rewriter's prompt (dub.ops.style); past max_lessons, the ones closest to the window
+    style: bool = True
+    max_lessons: int = 60
 
 
 class RouteRule(Cfg):

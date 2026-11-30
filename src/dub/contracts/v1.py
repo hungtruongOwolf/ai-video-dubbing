@@ -421,6 +421,11 @@ class TranslateReq(Model):
     # Lines that are only laughter or cries (kept in the original audio): the translator may
     # return them empty (prompt v2: laughter is never written out)
     wordless: list[str] = Field(default_factory=list)
+    # the style guides of the language pair and the reviewer's corrections (dub.ops.style),
+    # appended to the system prompt
+    style: str = ""
+    # unit id -> the actor's pace in the line (dub.ops.pace): its target_units scale with it
+    pace: dict[str, float] = Field(default_factory=dict)
 
 
 class Translation(Model):
@@ -447,6 +452,21 @@ class RewriteReq(Model):
     current_units: int
     self_term: str | None = None  # forms of address the line must keep (from the translation)
     other_term: str | None = None
+    style: str = ""  # as TranslateReq.style
+
+
+class Lesson(Model):
+    """A line a native reviewer corrected (dub.ops.style): taught to the translator."""
+
+    src: str  # the source line
+    bad: str  # the wording the reviewer rejected
+    good: str  # the reviewer's correction
+    why: str | None = None  # the reason, as a rule that holds beyond this line
+    scene: str | None = None  # who says it to whom
+    video: str | None = None
+    unit_id: str | None = None
+    by: str | None = None  # "reviewer (chat)", "review page"
+    added: str | None = None  # YYYY-MM-DD
 
 
 class RewriteRes(Model):
@@ -627,8 +647,8 @@ class PhraseReq(Model):
     end_max_ms: int  # the take never ends later than this
     pause_ms: int = 250  # actor pauses shorter than this are not pauses
     cut_ms: int = 80  # silences of the take shorter than this are not cut points
-    rate_lo: float = 0.87
-    rate_hi: float = 1.15
+    rate_lo: float = 0.9  # the one rate the whole take plays at stays within these
+    rate_hi: float = 1.1
     # the take's speech (its silences shorter than pause_ms joined in) never re-timed longer
     # than this: the line at timing.min_rate
     speech_max_ms: int | None = None

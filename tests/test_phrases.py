@@ -16,9 +16,29 @@ def test_the_take_pauses_where_the_actor_pauses():
     p = phrases.plan([(0, 1000), (1500, 2500)], [(20, 1000), (1150, 2100)], end_max_ms=2600)
     assert p is not None and p.matched == 1
     first, second = p.pieces
-    assert (first.out0, first.out1) == (20, 1000)
-    assert second.out0 == 1500 and abs(second.out1 - 2500) <= 2  # slowed a little to fill
-    assert 0.87 <= second.rate <= 1.15
+    assert first.out0 == 20 and second.out0 == 1500  # the second phrase starts with the actor's
+    # one rate for the whole take: its 1930 ms of speech over the actor's 1980
+    assert abs(first.rate - 1930 / 1980) < 0.005 and abs(second.rate - first.rate) < 0.005
+    assert abs(second.out1 - 2500) <= 30
+
+
+def test_the_whole_take_plays_at_one_rate():
+    # the actor's first phrase is longer than the take's (0.92x to fill it), the second shorter
+    # (1.08x): one rate for both, no slow first half and fast second half; the first half
+    # ends early and leaves a longer pause
+    p = phrases.plan([(0, 1200), (1500, 2100)], [(0, 1100), (1250, 1900)], end_max_ms=2200)
+    assert p is not None and p.matched == 1
+    rates = [pc.rate for pc in p.pieces]
+    assert max(rates) / min(rates) < 1.01 and abs(rates[0] - 1750 / 1800) < 0.005
+    first, second = p.pieces
+    assert first.out1 < 1200 and second.out0 == 1500 and second.out1 <= 2200
+
+
+def test_the_rate_range_counts_the_fits_stretch():
+    assert phrases.rate_bounds(1.0, (0.9, 1.1)) == (0.9, 1.1)
+    lo, hi = phrases.rate_bounds(1.05, (0.9, 1.1))  # sped up 5% to its slot: 5% more at most
+    assert abs(lo - 0.9 / 1.05) < 1e-9 and abs(hi - 1.1 / 1.05) < 1e-9
+    assert phrases.rate_bounds(1.2, (0.9, 1.1)) == (0.75, 1.0)  # not sped up more
 
 
 def test_a_long_pause_the_actor_speaks_through_is_shortened():
@@ -26,14 +46,14 @@ def test_a_long_pause_the_actor_speaks_through_is_shortened():
     assert p is not None and p.shortened == 1 and p.matched == 0
     first, second = p.pieces
     assert second.out0 - first.out1 == 100  # 400 ms of silence -> 100 ms
-    assert abs(first.rate - 0.87) < 0.01  # slowed down, but no more than the floor
+    assert abs(first.rate - 0.9) < 0.01  # slowed down, but no more than the floor
 
 
 def test_a_take_is_not_slowed_below_min_rate_to_meet_its_actor():
-    # as above, the take is slowed to fill the actor's phrase: 0.87x at most
+    # as above, the take is slowed to fill the actor's phrase: 0.9x at most
     take = [(0, 900), (1300, 2000)]
     free = phrases.plan([(0, 2000)], take, end_max_ms=2100)
-    assert abs(free.pieces[0].rate - 0.87) < 0.01
+    assert abs(free.pieces[0].rate - 0.9) < 0.01
     # its 1600 ms of speech may last 1700 ms at most (the line at timing.min_rate)
     p = phrases.plan([(0, 2000)], take, end_max_ms=2100, speech_max_ms=1700)
     assert all(abs(pc.rate - 1600 / 1700) < 0.01 for pc in p.pieces)

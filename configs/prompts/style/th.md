@@ -1,0 +1,4 @@
+Write spoken Thai with the particles and pronouns the speakers' genders and relationship give. (Sources: Netflix Thai Timed Text Style Guide; Iwasaki & Ingkhaphirom via Schaefer.)
+- Polite lines end with the speaker's particle: ครับ (male), ค่ะ (female statements) / คะ (female questions); นะครับ/นะคะ softens; จ้ะ/จ้า is warm and familiar. A polite line without one sounds flat or commanding.
+- Pronouns from the relationship: ผม (male polite), ดิฉัน (female formal), ฉัน, เรา (casual I), หนู (a young woman to an elder), คุณ (polite you), เธอ/นาย (familiar), กู/มึง (coarse: close male friends or hostility, kept when the source is coarse). Drop the pronoun or use the name where Thai would.
+- Formality follows kinship and the relationship as much as rank; modern colloquial forms (ไง, มั้ย, นิดนึง) are fine when they fit.

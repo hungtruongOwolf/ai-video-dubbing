@@ -114,6 +114,7 @@ from dub.ops import level as level_ops
 from dub.ops import media as media_ops
 from dub.ops import mix as mix_ops
 from dub.ops import nonverbal as nonverbal_ops
+from dub.ops import pace as pace_ops
 from dub.ops import phrases as phrase_ops
 from dub.ops import prosody as prosody_ops
 from dub.ops import qa as qa_ops
@@ -122,6 +123,7 @@ from dub.ops import risk as risk_ops
 from dub.ops import segment as segment_ops
 from dub.ops import self_ref as selfref_ops
 from dub.ops import speakers as speaker_ops
+from dub.ops import style as style_ops
 from dub.ops import subs as subs_ops
 from dub.ops import vad as vad_ops
 from dub.ops.align import cer
@@ -726,12 +728,25 @@ async def run_job(
     # M14: how long each line may run, with its share of the pauses around it (the
     # neighbours dub_unit places it between)
     rooms = _rooms(voiced, t, media.duration_ms)
+    # the actor's pace in each line (dub.ops.pace): the line is planned at the average rate
+    # times its pace, and rewritten only above rate_p95 times its pace
+    pace = pace_ops.actor_pace(
+        voiced, speech.regions, src_lp.speech_unit,
+        follow=t.pace_follow, lo=t.pace_range[0], hi=t.pace_range[1],
+    )  # fmt: skip
+
+    def pace_of(u: Unit) -> float:
+        return pace.get(u.id, 1.0)
+
+    def predict_for(u: Unit, text: str) -> int:
+        """The line's natural length at its actor's pace."""
+        return round(predict(text) / pace_of(u))
 
     def choose(u: Unit, tr: Translation) -> tuple[str, str, int]:
         if u.id in ue.text:
-            return ("edit", ue.text[u.id], predict(ue.text[u.id]))
-        return pick_variant(tr, u.slot_ms, predict, t.variant_window, t.rate_p95,
-                            rooms.get(u.id) if t.variant_room else None)  # fmt: skip
+            return ("edit", ue.text[u.id], predict_for(u, ue.text[u.id]))
+        return pick_variant(tr, u.slot_ms, lambda x: predict_for(u, x), t.variant_window,
+                            t.rate_p95, rooms.get(u.id) if t.variant_room else None)  # fmt: skip
 
     def unit_facts(u: Unit) -> dict[str, Any]:
         return {"unit.slot_ms": u.slot_ms, "unit.words": u.n_words, "unit.asr_conf": u.asr_conf}
@@ -796,7 +811,7 @@ async def run_job(
             and not ue.is_protected(u.id)
             and count_units(text, tgt_lp.speech_unit) > NO_REWRITE_UNITS
             and engine_exact(u)
-            and planned_fit(u, pred, None, None, text).rate > t.rate_p95
+            and planned_fit(u, pred, None, None, text).rate > t.rate_p95 * pace_of(u)
         )
 
     voiced_by_id = {u.id: u for u in voiced}
@@ -890,7 +905,11 @@ async def run_job(
             feedback={u.id: feedback[u.id] for u in win if feedback and u.id in feedback},
             wordless=[u.id for u in win if u.id in cries_set],
             room_ms={u.id: rooms[u.id] for u in win if u.id in rooms} if tcfg.room_hint else {},
-        )
+            pace={u.id: pace[u.id] for u in win if u.id in pace},
+            style=style_ops.compose(cfg.root, src_lang, spec.tgt_lang,
+                                    " ".join(u.text for u in win), tcfg.max_lessons)
+            if tcfg.style else "",
+        )  # fmt: skip
         try:
             batch: TranslationBatch = await cx.call("mt.translate", req, subject=subject)
         except ProviderError as e:
@@ -1079,6 +1098,7 @@ async def run_job(
 
         async def dub_unit(i: int) -> Placement:
             u = units[i]
+            p95 = t.rate_p95 * pace_of(u)  # the speed-up a rewrite starts above, at its pace
             prev = neighbor(u, units[i - 1], u.start_ms - units[i - 1].end_ms) if i > 0 else None
             nxt = (
                 neighbor(u, units[i + 1], units[i + 1].start_ms - u.end_ms)
@@ -1123,9 +1143,14 @@ async def run_job(
                         source_text=u.text,
                         text=text,
                         current_units=cur,
-                        target_units=max(1, int(cur * t.rate_p95 / rate)),
+                        target_units=max(1, int(cur * p95 / rate)),
                         self_term=tr_u.self_term if tr_u else None,
                         other_term=tr_u.other_term if tr_u else None,
+                        style=style_ops.compose(
+                            cfg.root, src_lang, spec.tgt_lang, u.text, cfg.dub.translate.max_lessons
+                        )
+                        if cfg.dub.translate.style
+                        else "",
                     ),
                     subject=u.id,
                 )
@@ -1145,13 +1170,13 @@ async def run_job(
                 if rewritable and engine_exact(u):
                     while rewrites < profile.max_rewrites:
                         planned = planned_fit(u, pred, prev, nxt, text)
-                        if planned.rate <= t.rate_p95:
+                        if planned.rate <= p95:
                             break
                         rewrites += 1
                         new = await rewrite(text, planned.rate)
                         if new is None:
                             break
-                        text, variant, pred = new, "rewrite", predict(new)
+                        text, variant, pred = new, "rewrite", predict_for(u, new)
 
                 async def one_take(text: str, pred: int, k: int):
                     def make_req(
@@ -1253,7 +1278,7 @@ async def run_job(
                         t.variant_room and _fits_at_pace(
                             best[2].dur_ms, count_units(text, tgt_lp.speech_unit),
                             count_units(tr_u.target, tgt_lp.speech_unit),
-                            rooms.get(u.id, u.slot_ms), t.rate_p95,
+                            rooms.get(u.id, u.slot_ms), p95,
                         )
                     )):  # fmt: skip
                         cands.append(("target", tr_u.target))
@@ -1273,11 +1298,13 @@ async def run_job(
                             alts.append((name, alt))
                     # every wording voiced at once (parallel_retakes), judged in order
                     if cfg.dub.throughput.parallel_retakes:
-                        voiced_alts = await asyncio.gather(*(voice(a, predict(a)) for _, a in alts))
+                        voiced_alts = await asyncio.gather(
+                            *(voice(a, predict_for(u, a)) for _, a in alts)
+                        )
                     else:
                         voiced_alts = [None] * len(alts)
                     for i, (name, alt) in enumerate(alts):
-                        alt_pred = predict(alt)
+                        alt_pred = predict_for(u, alt)
                         alt_best = voiced_alts[i] or await voice(alt, alt_pred)
                         alt_fit = fit_of(alt_best, alt, alt_pred)
                         fuller = VARIANT_ORDER[name] > VARIANT_ORDER[variant]
@@ -1298,14 +1325,14 @@ async def run_job(
                         if best[0] is not None and best[0].passed and farther and not restores:
                             overruns = True
                         if not overruns and _prefer_take(alt_best[0], alt_fit.rate, best[0],
-                                                         fit.rate, t.rate_p95, fuller):  # fmt: skip
+                                                         fit.rate, p95, fuller):  # fmt: skip
                             note(name, alt, alt_best, alt_fit, "taken")
                             text, variant, pred, best, fit = alt, name, alt_pred, alt_best, alt_fit
                         else:
                             why = (
                                 "overruns the slot" if "overflow" in alt_fit.flags
                                 else "farther from the slot's length" if overruns
-                                else "too fast" if alt_fit.rate > max(t.rate_p95, fit.rate)
+                                else "too fast" if alt_fit.rate > max(p95, fit.rate)
                                 else "not better"
                             )  # fmt: skip
                             note(name, alt, alt_best, alt_fit, f"left: {why}")
@@ -1333,7 +1360,7 @@ async def run_job(
                     qa, synth, trimmed, check_words = best
                     natural = pred if synth.exact else trimmed.dur_ms
                     if (
-                        fit.rate > t.rate_p95
+                        fit.rate > p95
                         and count_units(text, tgt_lp.speech_unit) > NO_REWRITE_UNITS
                         and profile.llm_rewrite
                         and rewrites < profile.max_rewrites
@@ -1346,7 +1373,7 @@ async def run_job(
                         if new is None:
                             break
                         before_rewrite = (text, variant, pred, best, fit)
-                        text, variant, pred = new, "rewrite", predict(new)
+                        text, variant, pred = new, "rewrite", predict_for(u, new)
                         continue
                     break
                 stretched: AudioRes = await cx.local(
@@ -1367,11 +1394,12 @@ async def run_job(
                         if a < u.end_ms and b > u.start_ms
                     ]
                     end_max = max(fit.start_ms + stretched.dur_ms, u.end_ms) - fit.start_ms
+                    rate_lo, rate_hi = phrase_ops.rate_bounds(fit.stretch, t.phrase_rate)
                     ph: PhraseRes = await cx.local(
                         "audio.phrases", phrase_ops.align,
                         PhraseReq(audio_key=stretched.audio_key, actor=actor,
                                   end_max_ms=end_max, pause_ms=t.phrase_pause_ms,
-                                  rate_lo=t.phrase_rate[0], rate_hi=t.phrase_rate[1],
+                                  rate_lo=rate_lo, rate_hi=rate_hi,
                                   speech_max_ms=round(linear(text) / t.min_rate)
                                   if synth.exact and t.min_rate else None,
                                   engine=engine),
@@ -1596,6 +1624,25 @@ async def run_job(
         metrics["phrase_lines"] = len(phrased)
         metrics["phrase_pauses_matched"] = sum(p.matched for p in phrased.values())
         metrics["phrase_pauses_shortened"] = sum(p.shortened for p in phrased.values())
+        # the rate each re-timed take plays at, and how far its pieces differ (1.0: one rate)
+        rates = sorted(
+            (s1 - s0) / max(1, o1 - o0) for p in phrased.values() for s0, s1, o0, o1 in p.pieces[:1]
+        )
+        spread = sorted(
+            max(r) / min(r)
+            for p in phrased.values()
+            if (r := [(s1 - s0) / max(1, o1 - o0) for s0, s1, o0, o1 in p.pieces])
+        )
+        metrics["phrase_rate_p5"] = round(rates[len(rates) // 20], 3)
+        metrics["phrase_rate_p95"] = round(rates[min(len(rates) - 1, len(rates) * 19 // 20)], 3)
+        metrics["phrase_rate_spread_max"] = round(spread[-1], 3)
+    if pace:
+        ps = sorted(pace.values())
+        metrics["pace_lines"] = len(ps)
+        metrics["pace_p5"], metrics["pace_p95"] = (
+            ps[len(ps) // 20],
+            ps[min(len(ps) - 1, len(ps) * 19 // 20)],
+        )
     if phrase_reverted:
         metrics["phrase_reverted"] = len(phrase_reverted)
     metrics.update({f"speakers_{k}": v for k, v in speaker_stats.items()

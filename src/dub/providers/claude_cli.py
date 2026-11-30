@@ -266,7 +266,7 @@ def translate_prompt(req: TranslateReq) -> str:
                 "time": _clock(u.start_ms),
                 "speaker": u.speaker,
                 "seconds": round(u.slot_ms / 1000, 2),
-                "target_units": _units_in(u.slot_ms, req.units_per_s),
+                "target_units": _units_in(u.slot_ms, req.units_per_s * req.pace.get(u.id, 1.0)),
                 **room(u),
                 "text": u.text,
                 **({"fix": req.feedback[u.id]} if u.id in req.feedback else {}),
@@ -529,6 +529,8 @@ class ClaudeCLI:
     # -- public entry point
     def run(self, op: str, req: BaseModel, ctx: RunCtx) -> BaseModel:
         system = (ctx.prompts_dir / self.manifest.prompt_files[op]).read_text(encoding="utf-8")
+        if getattr(req, "style", ""):  # the language pair's style guides and lessons
+            system = system.rstrip() + "\n\n" + req.style
         if op == "mt.context":
             out = self.invoke(system, context_prompt(req), LLMContext, ctx)
             return to_context_sheet(out, req.tgt_lang)

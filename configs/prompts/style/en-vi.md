@@ -1,0 +1,3 @@
+- you / I: choose the Vietnamese pair from the relationship (see the target-language guide), never "bạn/tôi" by default; boss to a young employee "Em gửi cho anh nhé?", the employee back "Dạ, em gửi anh ngay ạ.".
+- Speeches: "Ladies and gentlemen" "Kính thưa quý vị" (or "Thưa quý vị và các bạn"); "Distinguished guests" "Kính thưa quý vị đại biểu"; "Friends" "Thưa các bạn"; "Comrades" "các đồng chí"; "My fellow Americans" "Thưa đồng bào"; a closing "Thank you" "Xin cảm ơn quý vị".
+- English drops nothing but often says more than Vietnamese needs: keep the point, drop the filler ("you know", "I mean") unless it characterises the speaker.
