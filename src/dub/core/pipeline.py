@@ -1233,6 +1233,7 @@ async def run_job(
                         )  # fmt: skip
                         if end.db is not None and end.db > q.cut_end_db:
                             res.mark_cut(end.db)
+                    res.longer = longer
                     return (res, take, take_trim, words_k)
 
                 async def voice(text: str, pred: int):
@@ -1495,6 +1496,8 @@ async def run_job(
                 flags.append("address")
             if qa is not None and not qa.passed:
                 flags.append("qa_failed")
+            if qa is not None and qa.longer > 1:
+                flags.append("retake_longer")  # voiced from a retake given more time (M15)
             if u.id in phrased:
                 flags.append("phrases")
             return Placement(
@@ -2846,6 +2849,7 @@ def sync_metrics(
         # M15: the voice as heard: lines cut off at their end, and lines played faster or
         # slower than the engine read them by more than timing.phrase_rate allows
         m["cut_off"] = sum(1 for p in placements if "cut_off" in p.flags)
+        m["retake_longer"] = sum(1 for p in placements if "retake_longer" in p.flags)
         tempos = [p.tempo for p in placements if p.tempo is not None]
         if tempos:
             m["tempo_over_1_1"] = sum(1 for x in tempos if x > 1.1 + 1e-3)

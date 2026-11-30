@@ -129,6 +129,7 @@ def measure(job_dir: Path, cfg, tgt_lang: str) -> dict[str, float]:
         "cer_p95": m.get("backcheck_cer_p95", 0.0),
         "sim_p50": m.get("voice_sim_ratio_p50", 0.0),
         "cut_off": m.get("cut_off", 0),
+        "retake_longer": m.get("retake_longer", 0),  # informational: not a check
         "tempo_over_1_1": m.get("tempo_over_1_1", 0),
         "tempo_under_0_9": m.get("tempo_under_0_9", 0),
         "slow_lines": slow,

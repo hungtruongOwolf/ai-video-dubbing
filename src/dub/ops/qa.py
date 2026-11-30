@@ -55,6 +55,7 @@ class QaResult:
     end_rise: float | None = None  # semitones over its last 300 ms (statements only)
     rising: bool = False  # a statement that rises at its end
     cut: bool = False  # the voice is still loud at the very end of the take (cut off)
+    longer: float = 1.0  # the take was asked this much more time (a retake after a cut one)
 
     def mark_cut(self, db: float) -> None:
         self.cut = True
