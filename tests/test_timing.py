@@ -173,3 +173,13 @@ def test_short_lines_are_planned_longer_long_lines_stay_linear():
     assert short_factor(6, 1.6, 6) == 1.6 and abs(short_factor(9, 1.6, 6) - 1.3) < 1e-9
     long = "Hôm nay trời rất đẹp, chúng ta cùng đi dạo nhé và ăn kem."  # 15 syllables
     assert predict_ms(long, "syllable", 4.7, 1.6, 6) == predict_ms(long, "syllable", 4.7)
+
+
+def test_an_exact_take_is_never_planned_longer_than_its_room():
+    from dub.ops.timing import exact_target_ms
+
+    # a short line planned at 1.6x its linear length (natural 544 ms) in a 300 ms slot
+    assert exact_target_ms(300, 544, (0.85, 1.10)) == round(544 / 1.10)
+    assert exact_target_ms(300, 544, (0.85, 1.10), room_ms=400) == 400  # read faster instead
+    # the room never lengthens it, and the min_rate cap still holds under a long slot
+    assert exact_target_ms(900, 340, (0.85, 1.10), 213, 0.8, room_ms=1200) == round(213 / 0.8)

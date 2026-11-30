@@ -794,10 +794,8 @@ async def run_job(
         line can run (its room). M15: short lines planned at 1.6x their linear length in slots
         of 0.2-0.7 s came out longer than their room and were then sped up by up to 1.41x (23
         of 168 short lines over 1.1x); the engine reads them faster itself instead."""
-        n = exact_target_ms(u.slot_ms, pred, t.safe_ratio, linear(text) if text else None,
-                            t.min_rate)  # fmt: skip
-        room = rooms.get(u.id)
-        return max(u.slot_ms, min(n, room)) if room else n
+        return exact_target_ms(u.slot_ms, pred, t.safe_ratio, linear(text) if text else None,
+                               t.min_rate, rooms.get(u.id))  # fmt: skip
 
     def planned_fit(u: Unit, pred: int, prev, nxt, text: str | None = None) -> Fit:
         """The fit of an exact-duration take, known before synthesis: its length is planned."""

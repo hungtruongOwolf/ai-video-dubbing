@@ -39,6 +39,7 @@ def test_the_rate_range_counts_the_fits_stretch():
     lo, hi = phrases.rate_bounds(1.05, (0.9, 1.1))  # sped up 5% to its slot: 5% more at most
     assert abs(lo - 0.9 / 1.05) < 1e-9 and abs(hi - 1.1 / 1.05) < 1e-9
     assert phrases.rate_bounds(1.2, (0.9, 1.1)) == (0.75, 1.0)  # not sped up more
+    assert phrases.rate_bounds(3.4, (0.9, 1.1)) == (0.75, 1.0)  # nor slowed past 0.75
 
 
 def test_a_long_pause_the_actor_speaks_through_is_shortened():

@@ -171,15 +171,22 @@ def exact_target_ms(
     safe: tuple[float, float],
     linear_ms: int | None = None,
     min_rate: float | None = None,
+    room_ms: int | None = None,
 ) -> int:
     """Length to request from an "exact" engine (OmniVoice): as close to the slot as
     possible while staying inside safe_ratio, and never slower than `min_rate` times the
     average rate (`linear_ms`: the line at the average rate). A short line is planned up to
     1.6x longer (short_boost) and the engine filled its slot from there: the 38-minute drama
-    had 55 lines read at 0.55-0.8x the average rate, drawn out."""
+    had 55 lines read at 0.55-0.8x the average rate, drawn out.
+
+    Never longer than `room_ms` (the most the line can run, timing.room_ms) either: short lines
+    planned at 1.6x their linear length in slots of 0.2-0.7 s came out longer than their room
+    and were then sped up by up to 1.41x (M15: 23 of 168 short lines over 1.1x)."""
     lo, hi = natural_ms / safe[1], natural_ms / safe[0]
     if linear_ms and min_rate:
         hi = min(hi, linear_ms / min_rate)
+    if room_ms:
+        hi = min(hi, room_ms)
     return round(min(max(slot_ms, lo), hi))
 
 

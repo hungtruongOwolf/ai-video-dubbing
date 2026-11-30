@@ -215,7 +215,8 @@ def rate_bounds(stretch: float, phrase_rate: tuple[float, float]) -> tuple[float
     A take already sped up past the range is not sped up more, nor slowed back below 1."""
     lo, hi = phrase_rate
     s = stretch if stretch > 0 else 1.0
-    return min(1.0, lo / s), max(1.0, hi / s)
+    # never slowed to undo a large speed-up (a 3.4x stretch gave 0.26, past atempo's 0.5)
+    return max(0.75, min(1.0, lo / s)), max(1.0, hi / s)
 
 
 def take_regions(audio: np.ndarray, sr: int, *, frame_ms: int = 10, below_db: float = 35.0,
