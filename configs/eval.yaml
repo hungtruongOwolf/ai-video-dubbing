@@ -1,0 +1,30 @@
+# The regression gate (`dub eval`, src/dub/eval.py): short excerpts dubbed with the final
+# profile on the pod, their quality measures compared with this machine's baseline
+# (dub-workspace/eval/baseline.json, written by `dub eval --save-baseline`). Run it before a
+# change goes to a full video: a measure worse than its tolerance fails the gate.
+#
+# Public cases are Wikimedia Commons files (free licences), downloaded on first use. Your
+# own videos go in eval.local.yaml at the repository root (git-ignored), same format, e.g.
+#   cases:
+#     - {name: zh-drama, source: "D:/videos/drama.mp4", start: 160, seconds: 180, to: vi}
+seconds: 120            # each case: its first `seconds` from `start` (default 0)
+cases:
+  - {name: en-address, commons: "20090124 WeeklyAddress.ogv", to: vi}
+  - {name: zh-interview, commons: "采访vivo & MediaTek研发大佬：蓝厂与天玑合作背后的故事.webm", to: vi}
+  - {name: ja-conversation, commons: "デジタル監から東京都副知事に３つの質問「都のDX」「ユーザー視点」「キャリア改革」.webm", to: vi}
+  - {name: es-spontaneous, commons: 'Nicolás Maduro "De aquí no me saca nadie".webm', to: vi}
+  - {name: vi-documentary, commons: "Pho Lai Pagoda Buddhist Activities Summary.webm", to: en}
+
+# measure: [better, tolerance]: worse than the baseline by more than the tolerance fails
+checks:
+  qa_failed: [lower, 1]          # lines whose every take failed the QA gate
+  cer_p95: [lower, 0.03]         # back-check character error rate
+  sim_p50: [higher, 0.02]        # voice likeness to the speaker (sim_ratio)
+  cut_off: [lower, 0]            # lines whose voice is cut off at the end (M15)
+  tempo_over_1_1: [lower, 1]     # lines played over 1.1x the engine's own reading
+  tempo_under_0_9: [lower, 1]    # ... under 0.9x
+  slow_lines: [lower, 1]         # lines of 7+ units read slower than timing.min_rate
+  overflow: [lower, 1]           # lines past their room
+  onset_p95_ms: [lower, 40]      # how far lines start from their slot
+  untranslated: [lower, 0]       # lines kept in the original language
+  end_rise_failed: [lower, 1]    # statements rising at their end

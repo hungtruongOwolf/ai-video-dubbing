@@ -13,3 +13,4 @@ demo/
 schemas/
 pod.local.yaml
 experiments/data/
+eval.local.yaml

@@ -192,6 +192,19 @@ def build_parser() -> argparse.ArgumentParser:
     ls.add_argument("--unit", help="add: the unit id")
     _common(ls)
 
+    ev = sub.add_parser(
+        "eval",
+        help="regression gate: dub short excerpts on the pod and compare with the baseline",
+        description="Cases: configs/eval.yaml (+ eval.local.yaml at the repo root). Exit code 1 "
+        "when a measure is worse than its tolerance. Commit and push first: the pod runs the "
+        "pushed commit.",
+    )
+    ev.add_argument("--save-baseline", action="store_true",
+                    help="store this run as the baseline (on a version you trust)")  # fmt: skip
+    ev.add_argument("--cases", default="", help="comma-separated case names (default: all)")
+    ev.add_argument("--parallel", type=int, default=3, help="cases dubbed at once")
+    _common(ev)
+
     rv = sub.add_parser("review", help="open the review page: listen, fix lines, re-render")
     _video_args(rv)
     _cookie_args(rv)
@@ -579,6 +592,34 @@ def cmd_lessons(a) -> int:
     return 0
 
 
+def cmd_eval(a) -> int:
+    from dub import eval as ev
+
+    cfg = load_config(a.config_dir)
+    cases, checks = ev.load_cases(cfg.root, cfg.root.parent)
+    if a.cases:
+        want = {x.strip() for x in a.cases.split(",") if x.strip()}
+        cases = [c for c in cases if c.name in want]
+    if not cases:
+        raise SystemExit("error: no eval case selected")
+    ws = Workspace.open(a.workspace.resolve())
+
+    def run_case(case, file: Path) -> Path:
+        def log(msg: str) -> None:
+            if msg.startswith(("[pod]", "[laptop]", "[up]")) and "[7/7]" not in msg:
+                return  # one line per case, not the whole job log
+            print(f"[{case.name}] {msg}", flush=True)
+
+        opts = RunOptions(video=file, tgt=case.to, src=case.src, profile="final", remote=True,
+                          config_dir=a.config_dir)  # fmt: skip
+        out = run_video(opts, ws, log=log)
+        print(f"[{case.name}] done: {out.job_dir.name}", flush=True)
+        return out.job_dir
+
+    return ev.run_eval(cases, checks, ws, cfg, run_case, save=a.save_baseline,
+                       parallel=a.parallel)  # fmt: skip
+
+
 def _unit_ids(units_json: Path) -> list[str]:
     try:
         return [r["unit"]["id"] for r in json.loads(units_json.read_text(encoding="utf-8"))]
@@ -778,6 +819,7 @@ def main(argv: list[str] | None = None) -> int:
         "edit": cmd_edit,
         "review": cmd_review,
         "lessons": cmd_lessons,
+        "eval": cmd_eval,
         "demo": cmd_demo,
         "doctor": cmd_doctor,
         "schema": cmd_schema,
