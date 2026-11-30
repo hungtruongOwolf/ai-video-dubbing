@@ -34,6 +34,15 @@ Any language pair, in any direction.
 
 Details: [docs/roadmap.md](docs/roadmap.md).
 
+## New machine, new Runpod account
+
+`uv sync --extra ocr`, then `uv run dub setup`: it checks ffmpeg, git, the Claude CLI, your
+`RUNPOD_API_KEY`, a network volume and the Claude secret, and creates the last two when you ask
+(`--create-volume --data-center <id>`, priced first; `--claude-token-stdin` after
+`claude setup-token`). Then `uv run dub up` and `uv run dub eval --save-baseline`. With Claude
+Code, `CLAUDE.md` and the skills in `.claude/skills/` (dub-video, apply-review, measure-change,
+listening-kit, pod-ops, setup) carry the working rules and procedures.
+
 ## Quick start (laptop, no GPU, no cost)
 
 Requirements: [uv](https://docs.astral.sh/uv/), [ffmpeg](https://ffmpeg.org/) on `PATH`, Git.
