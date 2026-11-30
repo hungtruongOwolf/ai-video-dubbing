@@ -789,12 +789,22 @@ async def run_job(
         """The line at the average rate: what speed-ups are measured against."""
         return predict_ms(text, tgt_lp.speech_unit, tgt_lp.units_per_s)
 
+    def floor_ref(text: str) -> int:
+        """What timing.min_rate is measured against: the line at the average rate, and for a
+        short line (up to short_units) its planned length (short_boost, M8: 4-6 syllables
+        understood 67% at the average rate, 96% at 1.6x). M15: with short lines on OmniVoice,
+        the floor sped a lone "Không." / "Dạ." (360-380 ms, 266 at 0.8x the average rate) up
+        by 1.3-1.4x (22 of 171 short lines over 1.1x)."""
+        if count_units(text, tgt_lp.speech_unit) <= tgt_lp.short_units:
+            return predict(text)
+        return linear(text)
+
     def exact_len(u: Unit, pred: int, text: str | None) -> int:
         """The length asked of an exact engine: exact_target_ms, and never longer than the
         line can run (its room). M15: short lines planned at 1.6x their linear length in slots
         of 0.2-0.7 s came out longer than their room and were then sped up by up to 1.41x (23
         of 168 short lines over 1.1x); the engine reads them faster itself instead."""
-        return exact_target_ms(u.slot_ms, pred, t.safe_ratio, linear(text) if text else None,
+        return exact_target_ms(u.slot_ms, pred, t.safe_ratio, floor_ref(text) if text else None,
                                t.min_rate, rooms.get(u.id))  # fmt: skip
 
     def planned_fit(u: Unit, pred: int, prev, nxt, text: str | None = None) -> Fit:
@@ -803,7 +813,7 @@ async def run_job(
             slot_start=u.start_ms, slot_end=u.end_ms, natural_ms=pred,
             clip_ms=exact_len(u, pred, text),
             prev=prev, next_=nxt, t=t,
-            media_end_ms=media.duration_ms, rate_ref_ms=linear(text) if text else None,
+            media_end_ms=media.duration_ms, rate_ref_ms=floor_ref(text) if text else None,
             min_rate=t.min_rate,
         )  # fmt: skip
 
@@ -1252,7 +1262,7 @@ async def run_job(
                         next_=nxt,
                         t=t,
                         media_end_ms=media.duration_ms,
-                        rate_ref_ms=linear(text) if synth.exact else None,
+                        rate_ref_ms=floor_ref(text) if synth.exact else None,
                         min_rate=t.min_rate if synth.exact else None,
                     )
 
@@ -1404,7 +1414,7 @@ async def run_job(
                         PhraseReq(audio_key=stretched.audio_key, actor=actor,
                                   end_max_ms=end_max, pause_ms=t.phrase_pause_ms,
                                   rate_lo=rate_lo, rate_hi=rate_hi,
-                                  speech_max_ms=round(linear(text) / t.min_rate)
+                                  speech_max_ms=round(floor_ref(text) / t.min_rate)
                                   if synth.exact and t.min_rate else None,
                                   engine=engine),
                         PhraseRes, subject=u.id,
