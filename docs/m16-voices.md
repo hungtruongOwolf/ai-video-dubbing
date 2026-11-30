@@ -57,9 +57,10 @@ Vietnamese reference, i.e. the self-reference. Both candidates download their we
 pod's container disk (`cache_dir`): the 60 GB volume hit its quota installing the f5 env (the
 owner approved evicting audio older than 12 h again: 4.6 GB freed).
 
-`experiments/tts_ab.py` voices 48 lines of the 38-minute drama with omni / khanh / f5 / f5 at
-its own length, from the same self-references and lengths; `tools/exp_jobs.py` turns its takes
+`experiments/tts_ab.py` voices 48 lines of a drama dub with omni / khanh / f5 / f5 at its own
+length, from the same self-references and lengths; `tools/exp_jobs.py` turns its takes
 into job folders for `tools/listening_kit.py` and `tools/compare_jobs.py --dnsmos`.
+
 ### Results (48 lines of the zh drama's 3-minute eval excerpt, one seed)
 
 The 38-minute drama's self-references were evicted by the gc, so the lines come from the eval
