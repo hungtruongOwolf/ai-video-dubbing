@@ -232,6 +232,7 @@ def fit_unit(
     media_end_ms: int | None = None,
     rate_ref_ms: int | None = None,
     min_rate: float | None = None,
+    floor_ref_ms: int | None = None,
 ) -> Fit:
     """Place a clip in its slot. `natural_ms` bounds how much it may be squeezed; the
     reported rate (and the "fast" flag) is measured against `rate_ref_ms` when given: the
@@ -268,8 +269,10 @@ def fit_unit(
 
     flags: list[str] = []
     eff = clip_ms  # the clip's length once it reads no slower than min_rate
-    if rate_ref_ms and min_rate and clip_ms * min_rate > rate_ref_ms:
-        eff = rate_ref_ms / min_rate
+    # the floor's own reference (a short line's planned length, M15), else the rate's
+    floor = floor_ref_ms or rate_ref_ms
+    if floor and min_rate and clip_ms * min_rate > floor:
+        eff = floor / min_rate
     if eff <= slot:
         start, final_len = slot_start, eff
     else:

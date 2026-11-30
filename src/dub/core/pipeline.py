@@ -813,7 +813,8 @@ async def run_job(
             slot_start=u.start_ms, slot_end=u.end_ms, natural_ms=pred,
             clip_ms=exact_len(u, pred, text),
             prev=prev, next_=nxt, t=t,
-            media_end_ms=media.duration_ms, rate_ref_ms=floor_ref(text) if text else None,
+            media_end_ms=media.duration_ms, rate_ref_ms=linear(text) if text else None,
+            floor_ref_ms=floor_ref(text) if text else None,
             min_rate=t.min_rate,
         )  # fmt: skip
 
@@ -1262,7 +1263,8 @@ async def run_job(
                         next_=nxt,
                         t=t,
                         media_end_ms=media.duration_ms,
-                        rate_ref_ms=floor_ref(text) if synth.exact else None,
+                        rate_ref_ms=linear(text) if synth.exact else None,
+                        floor_ref_ms=floor_ref(text) if synth.exact else None,
                         min_rate=t.min_rate if synth.exact else None,
                     )
 

@@ -183,3 +183,15 @@ def test_an_exact_take_is_never_planned_longer_than_its_room():
     assert exact_target_ms(300, 544, (0.85, 1.10), room_ms=400) == 400  # read faster instead
     # the room never lengthens it, and the min_rate cap still holds under a long slot
     assert exact_target_ms(900, 340, (0.85, 1.10), 213, 0.8, room_ms=1200) == round(213 / 0.8)
+
+
+def test_a_short_lines_floor_has_its_own_reference_and_its_rate_does_not():
+    from dub.ops.timing import Neighbor  # noqa: F401 - the fit as the pipeline calls it
+
+    # "Không.": 213 ms at the average rate, planned at 340 (short_boost); the take is 380 ms
+    kw = dict(slot_start=0, slot_end=600, natural_ms=340, clip_ms=380, prev=None, next_=None,
+              t=T, rate_ref_ms=213, min_rate=0.8)  # fmt: skip
+    assert fit_unit(**kw).stretch > 1.4  # against the average rate: sped up to 266 ms
+    f = fit_unit(**kw, floor_ref_ms=340)  # against its planned length: 380 < 425, as it is
+    assert f.stretch == 1.0 and f.end_ms == 380
+    assert abs(f.rate - 213 / 380) < 0.001  # the rate is still the average rate's
