@@ -32,6 +32,11 @@ async def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--job", default=None)
     ap.add_argument("--find", default=None)
+    ap.add_argument(
+        "--dub", default=None, help="also dub this video end to end (rents a GPU pod: costs money)"
+    )
+    ap.add_argument("--to", default="vi")
+    ap.add_argument("--out-dir", default=None)
     ap.add_argument("--plugin", action="store_true",
                     help="through the plugin's launcher (claude-plugin/launch.py)")  # fmt: skip
     a = ap.parse_args()
