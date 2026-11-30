@@ -8,7 +8,7 @@ op: [tts.synthesize]
 runtime: http
 env: f5
 impl: dub.providers.tts_f5:F5TTS
-impl_version: "1"
+impl_version: "2"   # 2: F5TTS_Base text padding and rotary (1 read other words)
 status: candidate
 preload: false
 libs: [f5_tts, torch]

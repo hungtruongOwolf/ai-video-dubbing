@@ -33,7 +33,11 @@ from dub.ops.audio_io import write_wav
 SR = 24000
 HOP = 256
 TARGET_RMS = 0.1
-DIT = {"dim": 1024, "depth": 22, "heads": 16, "ff_mult": 2, "text_dim": 512, "conv_layers": 4}
+# F5TTS_Base (v0) as the checkpoint was trained: the fork's DiT defaults to v1 (text_mask_padding
+# True, rotary on every head), which spoke fluent Vietnamese of other words (CER 0.99): its own
+# configs/F5TTS_Base.yaml sets these two.
+DIT = {"dim": 1024, "depth": 22, "heads": 16, "ff_mult": 2, "text_dim": 512, "conv_layers": 4,
+       "text_mask_padding": False, "pe_attn_head": 1}  # fmt: skip
 
 
 def clean(text: str) -> str:
