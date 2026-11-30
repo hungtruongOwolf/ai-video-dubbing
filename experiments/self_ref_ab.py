@@ -88,10 +88,15 @@ def main() -> None:
             "gender": v.get("gender", "unknown"), "clip16_ms": k16.dur_ms,
         }  # fmt: skip
 
-    items = [(arm, uid) for arm in jobs for uid in jobs[arm]]
+    # the same job twice (--a X --b X): one job's numbers, measured once (an arm whose audio
+    # the cache no longer has is compared from its saved results instead)
+    same = a.a.resolve() == a.b.resolve()
+    items = [(arm, uid) for arm in (["B"] if same else jobs) for uid in jobs[arm]]
     with ThreadPoolExecutor(a.threads) as ex:
         for arm, uid, m in ex.map(measure, items):
             jobs[arm][uid].update(m)
+    if same:
+        jobs["A"] = {k: dict(v) for k, v in jobs["B"].items()}
     metrics = {arm: json.loads((p / "metrics.json").read_text(encoding="utf-8"))
                for arm, p in (("A", a.a), ("B", a.b))}  # fmt: skip
     self_refs = (a.b / "self_refs.json").read_text(encoding="utf-8")
