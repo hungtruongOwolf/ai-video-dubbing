@@ -7,7 +7,6 @@ from dub.ops.timing import (
     count_units,
     exact_target_ms,
     fit_unit,
-    phrase_rate_lo,
     pick_variant,
 )
 
@@ -100,14 +99,6 @@ def test_a_take_read_slower_than_min_rate_is_sped_up_to_it():
     kw.update(slot_end=2000, natural_ms=1000, prev=tight, next_=tight)
     s = fit_unit(clip_ms=1400, rate_ref_ms=1000, min_rate=0.8, **kw)
     assert s.end_ms - s.start_ms == 1000 and s.stretch == 1.4 and s.rate == 1.0
-
-
-def test_a_line_at_the_slowest_rate_is_not_slowed_to_meet_its_actor():
-    # M11 slows a piece down to 0.87x: of a line placed at 0.8, it would read at 0.70
-    assert phrase_rate_lo(0.8, T) == 1.0
-    assert abs(phrase_rate_lo(0.85, T) - 0.8 / 0.85) < 1e-9
-    assert phrase_rate_lo(1.0, T) == T.phrase_rate[0]
-    assert phrase_rate_lo(1.2, T) == T.phrase_rate[0]
 
 
 def test_same_speaker_neighbour_limits_borrowing():

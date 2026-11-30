@@ -15,7 +15,9 @@ This module re-times a take from the signal only, with no new translation and no
    matching is monotonic (dynamic programming). A pause stays unmatched when no silence of the
    take is within `max_shift` of it.
 4. The take is cut at the matched silences. Each piece starts where its phrase starts and is
-   sped up or slowed down, within `rate_lo`..`rate_hi`, to end where the phrase ends.
+   sped up or slowed down, within `rate_lo`..`rate_hi`, to end where the phrase ends. With
+   `speech_max_ms` (the line at timing.min_rate), never slowed so far that the take's speech
+   would last longer than that.
 5. A silence of the take that matched no pause and is longer than `long_pause_ms` is shortened
    to `keep_pause_ms`: the actor speaks through it.
 The line keeps its onset (the timing fit placed it) and never ends later than `end_max_ms`.
@@ -122,6 +124,7 @@ def plan(
     rate_lo: float = 0.87,
     rate_hi: float = 1.15,
     min_gap_ms: int = 60,
+    speech_max_ms: int | None = None,
 ) -> Plan | None:
     """The take's speech pieces and where they play, or None when nothing should change.
 
@@ -130,6 +133,13 @@ def plan(
     voiced = join(voiced, cut_ms)
     if not voiced or not actor:
         return None
+    if speech_max_ms:
+        # the speech as experiments/slow_lines.py measures it: its silences shorter than the
+        # actor's pauses are part of it. A floor from the line's rate as placed instead (its
+        # TTS pauses counted as speech) held back 85 of the drama's re-timed lines, none of
+        # them slower than 0.82 on the audio, and sped them up to 1.10 at the median (1.03)
+        speech = sum(e - s for s, e in join(voiced, pause_ms))
+        rate_lo = max(rate_lo, min(1.0, speech / speech_max_ms))
     blocks = join(actor, pause_ms)
     # the take's silences: (start, end), with the share of its speech before them
     gaps = [(voiced[i][1], voiced[i + 1][0]) for i in range(len(voiced) - 1)]
@@ -245,7 +255,7 @@ def align(req: PhraseReq, cas: CAS) -> PhraseRes:
     p = plan(
         [tuple(r) for r in req.actor], take_regions(mono, sr, min_gap_ms=req.cut_ms),
         end_max_ms=req.end_max_ms, pause_ms=req.pause_ms, cut_ms=req.cut_ms,
-        rate_lo=req.rate_lo, rate_hi=req.rate_hi,
+        rate_lo=req.rate_lo, rate_hi=req.rate_hi, speech_max_ms=req.speech_max_ms,
     )  # fmt: skip
     if p is None:
         return PhraseRes(audio_key=req.audio_key, dur_ms=dur)

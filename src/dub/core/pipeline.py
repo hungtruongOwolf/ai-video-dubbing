@@ -133,7 +133,6 @@ from dub.ops.timing import (
     count_units,
     exact_target_ms,
     fit_unit,
-    phrase_rate_lo,
     pick_variant,
     predict_ms,
     room_ms,
@@ -1372,8 +1371,9 @@ async def run_job(
                         "audio.phrases", phrase_ops.align,
                         PhraseReq(audio_key=stretched.audio_key, actor=actor,
                                   end_max_ms=end_max, pause_ms=t.phrase_pause_ms,
-                                  rate_lo=phrase_rate_lo(fit.rate, t) if synth.exact
-                                  else t.phrase_rate[0], rate_hi=t.phrase_rate[1],
+                                  rate_lo=t.phrase_rate[0], rate_hi=t.phrase_rate[1],
+                                  speech_max_ms=round(linear(text) / t.min_rate)
+                                  if synth.exact and t.min_rate else None,
                                   engine=engine),
                         PhraseRes, subject=u.id,
                     )  # fmt: skip

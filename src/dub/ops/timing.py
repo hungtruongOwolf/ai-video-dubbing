@@ -183,17 +183,6 @@ def exact_target_ms(
     return round(min(max(slot_ms, lo), hi))
 
 
-def phrase_rate_lo(line_rate: float, t: TimingCfg) -> float:
-    """How far a piece of a placed line may be slowed down to end where its actor's phrase
-    ends (M11): `phrase_rate`'s floor, and the line never slower than `min_rate` times the
-    average rate (`line_rate`: its rate as placed). A line placed at 0.8 is not slowed at
-    all: at phrase_rate's 0.87, a piece of it would read at 0.70."""
-    lo = t.phrase_rate[0]
-    if t.min_rate and line_rate > 0:
-        lo = max(lo, min(1.0, t.min_rate / line_rate))
-    return lo
-
-
 # ---------------------------------------------------------------- steps 2 + 5: place and stretch
 
 

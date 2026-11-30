@@ -629,6 +629,9 @@ class PhraseReq(Model):
     cut_ms: int = 80  # silences of the take shorter than this are not cut points
     rate_lo: float = 0.87
     rate_hi: float = 1.15
+    # the take's speech (its silences shorter than pause_ms joined in) never re-timed longer
+    # than this: the line at timing.min_rate
+    speech_max_ms: int | None = None
     engine: str = "atempo"  # atempo | rubberband
 
 

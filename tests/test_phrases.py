@@ -29,6 +29,18 @@ def test_a_long_pause_the_actor_speaks_through_is_shortened():
     assert abs(first.rate - 0.87) < 0.01  # slowed down, but no more than the floor
 
 
+def test_a_take_is_not_slowed_below_min_rate_to_meet_its_actor():
+    # as above, the take is slowed to fill the actor's phrase: 0.87x at most
+    take = [(0, 900), (1300, 2000)]
+    free = phrases.plan([(0, 2000)], take, end_max_ms=2100)
+    assert abs(free.pieces[0].rate - 0.87) < 0.01
+    # its 1600 ms of speech may last 1700 ms at most (the line at timing.min_rate)
+    p = phrases.plan([(0, 2000)], take, end_max_ms=2100, speech_max_ms=1700)
+    assert all(abs(pc.rate - 1600 / 1700) < 0.01 for pc in p.pieces)
+    # far from the limit: as without it
+    assert phrases.plan([(0, 2000)], take, end_max_ms=2100, speech_max_ms=3000) == free
+
+
 def test_nothing_changes_without_pauses_to_match_or_shorten():
     assert phrases.plan([(0, 2000)], [(0, 2000)], end_max_ms=2100) is None
     assert phrases.plan([(0, 2000)], [(0, 900), (1000, 2000)], end_max_ms=2100) is None
