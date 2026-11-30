@@ -1224,7 +1224,7 @@ async def run_job(
                     if not inline_qa:
                         return (None, take, take_trim, [])
                     res, words_k = await qa_take(u, take_trim.audio_key, text)
-                    if take.exact and q.cut_end_db:
+                    if take.exact and q.cut_end_db and q.cut_retake:
                         # the engine filled the time it was given and the voice is still
                         # loud at the end: cut off (the back-check often hears it all)
                         end: EndLevel = await cx.local(
