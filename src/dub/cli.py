@@ -732,6 +732,17 @@ def cmd_billing(a) -> int:
     return 0
 
 
+def _secret_input(prompt: str) -> str | None:
+    """A token typed at the terminal (not echoed), or piped in, e.g. from the clipboard:
+    `powershell -c Get-Clipboard | uv run dub setup --hf-token-stdin` (getpass on Windows reads
+    the console, never a pipe). Never printed."""
+    if sys.stdin.isatty():
+        import getpass
+
+        return getpass.getpass(prompt).strip() or None
+    return sys.stdin.readline().strip() or None
+
+
 def cmd_setup(a) -> int:
     from dub import remote
     from dub import setup as su
@@ -743,14 +754,10 @@ def cmd_setup(a) -> int:
     su.repo_state(report, repo_root)
     token = None
     if a.claude_token_stdin:
-        import getpass
-
-        token = getpass.getpass("token from `claude setup-token` (not shown): ").strip() or None
+        token = _secret_input("token from `claude setup-token` (not shown): ")
     hf_token = None
     if a.hf_token_stdin:
-        import getpass
-
-        hf_token = getpass.getpass("Hugging Face read token (not shown): ").strip() or None
+        hf_token = _secret_input("Hugging Face read token (not shown): ")
     pod_cfg = remote.PodConfig.load(cfg_dir)
     try:
         api = remote.Runpod(remote.runpod_key())

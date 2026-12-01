@@ -102,3 +102,14 @@ def test_exp_starts_in_the_background_follows_the_log_and_fetches():
     start = api.cmds[0]
     assert "nohup bash pod/busy.sh" in start and shlex.quote("../ws/jobs/a b") in start
     assert said.count("measuring 10 lines") == 1 and "A 0.98" in said  # each line once
+
+
+def test_a_token_can_be_piped_in(monkeypatch):
+    import io
+
+    from dub import cli
+
+    monkeypatch.setattr("sys.stdin", io.StringIO("hf_abc123\n"))
+    assert cli._secret_input("token: ") == "hf_abc123"
+    monkeypatch.setattr("sys.stdin", io.StringIO("\n"))
+    assert cli._secret_input("token: ") is None
