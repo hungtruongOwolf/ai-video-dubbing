@@ -83,5 +83,23 @@ self-references) and requested lengths (the dub's clip, + 250 ms for OmniVoice's
 - Two bugs on the way: the fork's DiT defaults to the v1 architecture (F5 spoke fluent
   Vietnamese of other words, CER 0.99, until `text_mask_padding: False, pe_attn_head: 1`), and
   its numpy<=1.26.4 pin needs datasets 3.6 / pyarrow 17.
-- Naturalness is the owner's call: a blind rating kit (14 lines x 3 engines, 3 hidden
-  repeats; key in dub-workspace/kits/giong-moi.key.json). Pending.
+- Naturalness, the owner's ears (blind kit: 14 lines x 3 engines in random order, rated 1-5
+  each, 3 hidden repeats; key in dub-workspace/kits/giong-moi.key.json):
+
+  | Engine | mean | ratings |
+  |---|---|---|
+  | OmniVoice | 4.79 | 14 |
+  | KhanhTTS | 4.75 | 16 |
+  | F5 | 4.60 (4.86 without line 13) | 15 |
+
+  The repeats were rated identically (mean difference 0.00). Almost every take got a 4 or a 5:
+  on single lines the three sound native and the differences (<= 0.2) are within what 14
+  ratings can tell apart. F5's only low rating is line 13, "Sao?" in a 300 ms slot: F5 said
+  something else, cut off at full voice (CER 1.0, end -4 dB; at its own length it invented a
+  sentence) - the fork's known short-line failure (its issue #9).
+
+**Decision: OmniVoice stays.** No candidate beats it by ear or by measure; F5 would need its
+short lines routed elsewhere and loses 0.19 DNSMOS; KhanhTTS equals it. The candidates stay
+`status: candidate` for later checkpoints. Since single lines already rate 4.8/5, what still
+sounds "not quite natural" in a whole dub is more likely the delivery across lines (emotion,
+pace: M15's open items) than the voice engine.
