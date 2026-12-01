@@ -98,6 +98,12 @@ self-references) and requested lengths (the dub's clip, + 250 ms for OmniVoice's
   something else, cut off at full voice (CER 1.0, end -4 dB; at its own length it invented a
   sentence) - the fork's known short-line failure (its issue #9).
 
+- G-OmniVoice (gated; run 2026-12-02 once the owner's Hugging Face token was a Runpod secret),
+  same 48 lines, prompts and lengths: CER 0.021, p(vi) 0.887, sim_ratio 0.717, cut off 0,
+  speech / dub clip 1.03, DNSMOS OVRL 2.977 - OmniVoice within noise again (likeness -0.016,
+  DNSMOS -0.06), despite its card's 3x lower Vietnamese WER (on its own test set). Not added to
+  the listening kit: nothing in the measures sets it apart.
+
 **Decision: OmniVoice stays.** No candidate beats it by ear or by measure; F5 would need its
 short lines routed elsewhere and loses 0.19 DNSMOS; KhanhTTS equals it. The candidates stay
 `status: candidate` for later checkpoints. Since single lines already rate 4.8/5, what still
