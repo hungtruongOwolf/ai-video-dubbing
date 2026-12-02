@@ -1513,18 +1513,31 @@ async def run_job(
                     )  # fmt: skip
                     nxt_start = units[i + 1].start_ms if i + 1 < len(units) else u.end_ms + 2000
                     max_end = min(nxt_start - 120, max(u.end_ms, (u.end_ms + nxt_start) // 2))
+                    # at the actor's pace: a line the actor says fast (anger) is not slowed
+                    # below it (the first run slowed them: same top emotion 0.243 -> 0.213)
                     slow = phrase_ops.comfort_slowdown(
                         count_units(text, tgt_lp.speech_unit), vo.voiced_ms,
-                        tgt_lp.comfort_voiced_per_s, tempo_now, stretched.dur_ms,
-                        max(stretched.dur_ms, max_end - fit.start_ms), t.phrase_rate[0],
+                        tgt_lp.comfort_voiced_per_s * max(1.0, pace_of(u)), tempo_now,
+                        stretched.dur_ms, max(stretched.dur_ms, max_end - fit.start_ms),
+                        t.phrase_rate[0],
                     )  # fmt: skip
                     if slow < 1.0:
-                        stretched = await cx.local(
+                        slower: AudioRes = await cx.local(
                             "audio.stretch", media_ops.stretch,
                             StretchReq(audio_key=stretched.audio_key, rate=slow, engine=engine),
                             AudioRes, subject=u.id,
                         )  # fmt: skip
-                        slowed[u.id] = slow
+                        cut_after = False
+                        if q.cut_end_db:  # never a cut-off the slowing made (atempo's tail)
+                            e0, e1 = await asyncio.gather(*(cx.local(
+                                "audio.end_level", media_ops.end_level, AudioReq(audio_key=k),
+                                EndLevel, subject=u.id,
+                            ) for k in (stretched.audio_key, slower.audio_key)))  # fmt: skip
+                            cut_after = (e1.db is not None and e1.db > q.cut_end_db) and not (
+                                e0.db is not None and e0.db > q.cut_end_db)  # fmt: skip
+                        if not cut_after:
+                            stretched = slower
+                            slowed[u.id] = slow
                 if qa is not None:
                     qas[u.id] = qa
                     words = _scale(check_words, 1 / max(fit.stretch, 1e-6))
