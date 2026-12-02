@@ -42,6 +42,16 @@ _MODELS_LOCK = threading.Lock()
 
 GAP_S = 0.5  # silence between the clips of a batched back-check
 MAX_BATCH_S = 28.0  # a clip longer than this is checked on its own (Whisper's window is 30 s)
+CLIP_MAX_S = 29.5  # a speaker turn decoded in a batch: longer ones are cut into equal pieces
+
+
+def _pieces(clip: tuple[int, int] | list[int], max_s: float) -> list[tuple[float, float]]:
+    """A clip (ms) as pieces of at most `max_s` seconds (the batched pipeline decodes only the
+    first 30 s of a longer one)."""
+    s, e = clip[0] / 1000, clip[1] / 1000
+    n = max(1, int(-(-(e - s) // max_s)))
+    step = (e - s) / n
+    return [(round(s + i * step, 3), round(s + (i + 1) * step, 3)) for i in range(n)]
 
 
 class FasterWhisperASR:
@@ -110,19 +120,30 @@ class FasterWhisperASR:
                 extra[k] = str(p[k])
         if req.clips:  # one speaker turn per clip: Whisper cannot merge words across turns
             extra["clip_timestamps"] = [round(t / 1000, 3) for c in req.clips for t in c]
-        batch_size = int(p.get("batch_size", 0))
-        if batch_size > 0 and not req.clips and op == "asr.transcribe":
-            # M5: VAD chunks of <= 30 s decoded in batches (BatchedInferencePipeline)
+        # batch_size: the whole file (kept sequential since M5: segmentation F1 0.805 -> 0.790);
+        # clips_batch_size: the speaker turns, each decoded on its own either way
+        batch_clips = bool(req.clips) and int(p.get("clips_batch_size", 0)) > 0
+        batch_size = int(p.get("clips_batch_size" if batch_clips else "batch_size", 0))
+        if batch_size > 0 and op == "asr.transcribe" and (not req.clips or batch_clips):
+            # M5: VAD chunks of <= 30 s decoded in batches (BatchedInferencePipeline). M19: the
+            # speaker turns too (one clip each, cut into pieces of <= 30 s): each turn is
+            # decoded on its own either way; one after another the drama's ~800 turns took 110 s
             from faster_whisper import BatchedInferencePipeline
 
             if self.batched is None:
                 self.batched = BatchedInferencePipeline(self.model)
+            kw: dict = {}
+            if batch_clips:
+                kw["clip_timestamps"] = [
+                    {"start": s, "end": e} for c in req.clips for s, e in _pieces(c, CLIP_MAX_S)
+                ]
             segments, info = self.batched.transcribe(
                 audio.mean(axis=1),
                 language=lang,
                 word_timestamps=True,
                 batch_size=batch_size,
                 beam_size=int(p.get("beam_size", 5)),
+                **kw,
             )
         else:
             segments, info = self.model.transcribe(

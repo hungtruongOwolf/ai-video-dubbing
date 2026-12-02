@@ -3,8 +3,12 @@ omnivoice==0.2.1
 torch==2.8.0
 torchaudio==2.8.0
 soundfile
+# Pinned (2026-12-02): unpinned, a reinstall took transformers 5.25, whose embeddings renamed
+# past_key_values_length (5.24) and broke SaT (wtpsplit 2.2.2) without a word: text.boundaries
+# fell back to punctuation rules. OmniVoice 0.2.1 needs >= 5.3.
+transformers==5.25.0
 # SaT sentence boundaries (sat_12l_sm) share this env: one torch install, not two. The network
 # volume quota counts every venv's copy of torch (~5 GB each).
-wtpsplit==2.2.2
+wtpsplit==2.2.3  # 2.2.3: transformers 5.24's cache_length
 # Speaker embeddings + diarization (ecapa_cluster)
 speechbrain==1.1.2
