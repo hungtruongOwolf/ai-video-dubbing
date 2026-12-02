@@ -26,6 +26,21 @@ from typing import Any
 
 from dub.store import Workspace
 
+CALLS_FILE = "calls.txt"  # a job folder's call keys (every run), written by Ctx.flush_stats
+
+
+def job_only_keys(ws: Workspace, job_ids: list[str]) -> set[str]:
+    """The call keys of these jobs no other job made: from the job database and from the job
+    folders' calls.txt (the database of a pod lives in /tmp and goes with the pod)."""
+    mine, others = ws.db.job_keys(job_ids)
+    for f in (ws.root / "jobs").glob(f"*/{CALLS_FILE}"):
+        try:
+            keys = set(f.read_text(encoding="utf-8").split())
+        except OSError:
+            continue
+        (mine if f.parent.name in job_ids else others).update(keys)
+    return mine - others
+
 
 def cas_keys(obj: Any) -> list[str]:
     """All CAS keys referenced by a stored result (fields named *_key)."""
@@ -111,7 +126,7 @@ def forget_jobs(
     rep = GcReport()
     files: set[str] = {k for k in extra_keys if k}
     dropped: set[str] = set()
-    for key in ws.db.job_only_keys(job_ids):
+    for key in job_only_keys(ws, job_ids):
         entry = ws.memo.get(key)
         if entry is None:
             continue

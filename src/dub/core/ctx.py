@@ -407,3 +407,16 @@ class Ctx:
                 for s in self.stats
             ]
         )
+        # M19: the job's call keys on the volume as well: the pod's job database lives in /tmp
+        # and goes with the pod, so `dub run`'s clean-up of a video dubbed on an earlier pod
+        # found nothing of it
+        from dub.store.gc import CALLS_FILE
+
+        path = self.ws.root / "jobs" / self.job_id / CALLS_FILE
+        try:
+            old = set(path.read_text(encoding="utf-8").split()) if path.exists() else set()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            keys = sorted(old | {s.key for s in self.stats})
+            path.write_text("".join(k + "\n" for k in keys), encoding="utf-8")
+        except OSError as e:
+            self.log(f"[dub] the job's call keys were not saved: {e}")

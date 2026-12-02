@@ -71,15 +71,20 @@ class JobDB:
         with self._conn() as c:
             c.executemany("INSERT INTO span VALUES(?,?,?,?,?,?,?,?)", rows)
 
-    def job_only_keys(self, job_ids: list[str]) -> set[str]:
-        """The call keys these jobs made (every run of them) that no other job made."""
+    def job_keys(self, job_ids: list[str]) -> tuple[set[str], set[str]]:
+        """The call keys these jobs made (every run of them), and those other jobs made."""
         if not job_ids:
-            return set()
+            return set(), set()
         q = ",".join("?" * len(job_ids))
         sql = "SELECT DISTINCT call_key FROM span WHERE job_id {} ({})"
         with self._conn() as c:
             mine = {k for (k,) in c.execute(sql.format("IN", q), job_ids)}
             others = {k for (k,) in c.execute(sql.format("NOT IN", q), job_ids)}
+        return mine, others
+
+    def job_only_keys(self, job_ids: list[str]) -> set[str]:
+        """The call keys these jobs made (every run of them) that no other job made."""
+        mine, others = self.job_keys(job_ids)
         return mine - others
 
     def jobs(self) -> list[tuple]:
