@@ -140,3 +140,62 @@ the model is read from memory and the script runs from an ASCII directory.
 `video gốc/nghe-m18/nghe-m18.html`: 14 lines blind, dub-m16b against M18, each take rated
 1-5, 2 repeats. 10 lines have lengthened pauses, 4 were slowed, 2 were retaken for emotion,
 2 took the short wording. The key is in `dub-workspace/kits/nghe-m18.key.json`.
+
+### What the owner heard
+
+| | dub-m16b (A) | M18 (B) |
+|---|---|---|
+| mean rating | **4.57** (14) | 4.13 (16) |
+| lines B better / same / worse | | 2 / 7 / 5 (sign test p = 0.45) |
+| repeats (lines 4 and 6, both B) | | 0.00 apart |
+
+M18 lost by ear. Per line, against what M18 changed in it:
+
+| line | A -> B | what M18 changed | cause |
+|---|---|---|---|
+| 4 "Trông hai người hợp nhau lắm đấy..." | 4 -> 2, 2 | emotion retake, a comma lengthened | the retake passed QA heard as "hở ngầm" (CER 0.14); the first take was word-perfect |
+| 10 "Nhưng giờ anh được ở đây với em." | 5 -> 4 | short wording (rushed) | "với em" dropped, the short take drawn out x0.63 |
+| 11 "Thế em cứ ăn xong đã rồi hãy góp ý cho anh nhé." | 5 -> 4 | rewritten to "Thế em ăn xong đã rồi góp ý cho anh." | the rushed search stopped at the short wording it left, so the fuller wording that m16b took for this underfilled line was never tried; the target was then rewritten |
+| 5, 6 | 5 -> 4 (6: twice) | a comma pause lengthened (210 -> 440, 150 -> 410 ms) | a comma pause in a line said in one breath |
+| 3, 8 | 4 -> 5 | a comma (200 -> 450 ms) / a full stop (300 -> 620 ms) lengthened | |
+| 1, 2, 7, 9, 12, 13, 14 | same | pauses (1, 2, 7, 13, 14), short wording (9), emotion retake (12) | |
+
+By change: full stops lengthened 1 better, 2 the same; commas lengthened 1 better, 2 worse, 3
+the same; short wordings the same or worse; the one emotion retake heard right the same. The
+likeness measure disagreed with the ear on line 4 (0.849 -> 0.996); the back-check agreed.
+
+## M18b: what the ear kept (commit 42f2bf6)
+
+- **An emotion retake must be heard at least as right as the take it replaces** (back-check
+  CER not higher). 2 of the drama's 19 retakes were heard worse (line 4 and "Còn nữa, đừng
+  lén làm gì một mình nhé" heard with "nén").
+- **Commas as voiced**: vi `pause_comma_ms` unset. The code no longer falls back to the full
+  stop's 600 ms for an unset comma value. Full stops stay at 600 ms.
+- **`timing.rushed_short` off by default.** The words a short wording drops ("với em", "nhé",
+  "hãy") are worth more to the owner than 0.2 syllables per voiced second. Its search no
+  longer stops at a short wording it left (the other wordings are still judged), for anyone
+  who turns it on.
+
+The drama dubbed again (`video dài.dub-m18b`; 55 of 503 lines differ from dub-m16b: 32
+with a lengthened full-stop pause, 17 with an emotion retake, 8 others where the timing or
+a wording went another way; kit lines 4, 10 and 11 are m16b's takes again):
+
+| | dub-m16b | M18 | **M18b** |
+|---|---|---|---|
+| full-stop pause p50 / p25 (the actor: 800 / 540) | 640 / 460 ms | 660 / 620 | **665 / 620** |
+| full-stop pauses under 200 ms (the actor: 1.3%) | 2.5% | 1.3% | **1.3%** |
+| comma pause p50 (the actor: 510) | 400 ms | 440 | 400 |
+| syllables per voiced second p50 / p90 | 5.39 / 6.15 | 5.38 / 6.15 | 5.39 / 6.15 |
+| clear-emotion lines heard in the source's emotion | 32 of 136 | 41 | **40** |
+| same top emotion (all lines) / emotion cosine | 0.235 / 0.155 | 0.301 / 0.172 | 0.294 / 0.173 |
+| emotion retakes kept | | 19 | 18 |
+| QA failed / CER p95 / cut off / overflow | 10 / 0.100 / 6 / 3 | same | same |
+| likeness p50 | 0.831 | 0.824 | 0.826 |
+
+One retake is still heard a little worse than m16b's take of the line ("đừng lén" as "đừng
+nén", CER 0.037): the take itself was heard right; the slip came after it was slowed, and
+m16b had voiced another wording of the line.
+
+`video gốc/nghe-m18b/nghe-m18b.html`: 14 of those 55 lines blind, dub-m16b against M18b (6
+lengthened full stops, 5 emotion retakes, 3 others), 3 repeats; key in
+`dub-workspace/kits/nghe-m18b.key.json`.
