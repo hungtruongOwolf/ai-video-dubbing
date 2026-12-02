@@ -34,7 +34,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from dub.contracts.v1 import AudioReq, PhraseReq, PhraseRes, VoicedRes
+from dub.contracts.v1 import AudioReq, PauseReq, PauseRes, PhraseReq, PhraseRes, VoicedRes
 from dub.ops.audio_io import read_wav, write_wav
 from dub.ops.media import run_ffmpeg
 from dub.store.cas import CAS
@@ -227,6 +227,88 @@ def text_breaks(text: str) -> int:
     return len(_BREAK.findall(text))
 
 
+_STOP = re.compile(r"[.!?…]")
+
+
+def split_breaks(text: str) -> tuple[int, int]:
+    """The breaks inside a line as (sentence breaks, commas): "Ừ. Chuyện đính hôn, thật sự
+    xin lỗi cô." has (1, 1); "Sao?!" ends the line and has none."""
+    marks = _BREAK.findall(text)
+    stops = sum(1 for m in marks if _STOP.search(m))
+    return stops, len(marks) - stops
+
+
+def pause_adds(
+    regions: list[Span], stops: int, commas: int, stop_ms: int, comma_ms: int, budget_ms: int,
+    *, min_gap_ms: int = 120, min_add_ms: int = 40,
+) -> list[tuple[int, int, int]]:  # fmt: skip
+    """Silence to add inside a take: (gap start, gap end, ms to add) per pause. The take's
+    `stops` longest silences are its sentence breaks and the next `commas` its commas (as
+    experiments/pauses.py reads them); each is lengthened to `stop_ms` / `comma_ms`, all of
+    them in proportion when `budget_ms` does not cover it. A silence under `min_gap_ms` is
+    left alone (two words, not a pause)."""
+    if budget_ms < min_add_ms or stops + commas <= 0 or len(regions) < 2:
+        return []
+    gaps = [(regions[i][1], regions[i + 1][0]) for i in range(len(regions) - 1)]
+    order = sorted(range(len(gaps)), key=lambda j: gaps[j][1] - gaps[j][0], reverse=True)
+    need: dict[int, int] = {}
+    for rank, j in enumerate(order[: stops + commas]):
+        g = gaps[j][1] - gaps[j][0]
+        want = stop_ms if rank < stops else comma_ms
+        if g >= min_gap_ms and want > g:
+            need[j] = want - g
+    total = sum(need.values())
+    if total <= 0:
+        return []
+    k = min(1.0, budget_ms / total)
+    return [(gaps[j][0], gaps[j][1], round(n * k)) for j, n in sorted(need.items())
+            if round(n * k) >= min_add_ms]  # fmt: skip
+
+
+def shifted(t: float, inserts: list[tuple[int, int]]) -> float:
+    """Where time t of a take plays after silences were inserted into it."""
+    return t + sum(a for p, a in inserts if p <= t)
+
+
+def lengthen_pauses(req: PauseReq, cas: CAS) -> PauseRes:
+    """M18: the take's pauses at its text's breaks lengthened (pause_adds): silence inserted
+    at the quietest 10 ms of each, never past `max_ms` in all. The owner heard the full stops
+    too short and the speech rushed; the dub's full-stop pauses were 640 ms at the median
+    where the actor's were 800."""
+    audio, sr = read_wav(cas.path(req.audio_key))
+    mono = audio.mean(axis=1) if audio.ndim > 1 else audio
+    dur = round(len(mono) * 1000 / sr)
+    adds = pause_adds(take_regions(mono, sr), req.stops, req.commas, req.stop_ms,
+                      req.comma_ms, req.max_ms - dur)  # fmt: skip
+    if not adds:
+        return PauseRes(audio_key=req.audio_key, dur_ms=dur)
+    hop = max(1, sr // 100)
+    fade = sr * 5 // 1000
+    parts: list[np.ndarray] = []
+    inserts: list[tuple[int, int]] = []
+    last = 0
+    for g0, g1, add in adds:
+        a, b = (g0 + 20) * sr // 1000, max((g0 + 20) * sr // 1000 + hop, (g1 - 20) * sr // 1000)
+        seg = mono[a:b]
+        n = max(1, len(seg) // hop)
+        energy = (seg[: n * hop].reshape(n, hop) ** 2).mean(axis=1) if len(seg) >= hop else [0]
+        cut = a + int(np.argmin(energy)) * hop + hop // 2
+        head = mono[last:cut].copy()
+        if len(head) > fade:
+            head[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+        parts += [head, np.zeros(add * sr // 1000, dtype=np.float32)]
+        inserts.append((round(cut * 1000 / sr), add))
+        last = cut
+    tail = mono[last:].copy()
+    if len(tail) > fade:
+        tail[:fade] *= np.linspace(0.0, 1.0, fade, dtype=np.float32)
+    out = np.concatenate(parts + [tail]).astype(np.float32)
+    path = cas.tmp_path(".wav")
+    write_wav(path, out, sr)
+    key = cas.put_file(path, move=True)
+    return PauseRes(audio_key=key, dur_ms=round(len(out) * 1000 / sr), inserts=inserts)
+
+
 def rate_bounds(stretch: float, phrase_rate: tuple[float, float]) -> tuple[float, float]:
     """The rates the re-timing may play a take at, so that with the fit's stretch (> 1: the
     take was sped up to its slot) the voice stays within `phrase_rate` of the TTS's own pace.
@@ -325,26 +407,25 @@ def align(req: PhraseReq, cas: CAS) -> PhraseRes:
     if p is None:
         return PhraseRes(audio_key=req.audio_key, dur_ms=dur)
     fade = sr * 5 // 1000
-    tail = max(0, dur - p.pieces[-1].src1)  # the air after the voice stays
-    out = np.zeros(int((p.pieces[-1].out1 + 1.2 * tail) * sr / 1000) + sr // 50, dtype=np.float32)
-    used = 0
+    placed: list[tuple[int, np.ndarray]] = []
     for pc in p.pieces:
         a, b = pc.src0 * sr // 1000, pc.src1 * sr // 1000
         if pc is p.pieces[0]:
             a = 0  # the air before the voice stays too
         if pc is p.pieces[-1]:
-            b = len(mono)
+            b = len(mono)  # ...and the air after it
         seg = _stretched(mono[a:b].copy(), sr, pc.rate, req.engine, cas)
         if len(seg) > 2 * fade:
             ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
             seg[:fade] *= ramp
             seg[-fade:] *= ramp[::-1]
         o = int((pc.out0 - (pc.src0 - a * 1000 // sr) / pc.rate) * sr / 1000)
-        o = max(0, o)
-        n = min(len(seg), len(out) - o)
-        out[o : o + n] += seg[:n]
-        used = max(used, o + n)
-    out = out[:used]
+        placed.append((max(0, o), seg))
+    # as long as the pieces run: a buffer sized for the air after the voice at 1.2x cut a
+    # take slowed below 0.83 inside its fade, and the line ended at full voice (M18)
+    out = np.zeros(max(o + len(seg) for o, seg in placed), dtype=np.float32)
+    for o, seg in placed:
+        out[o : o + len(seg)] += seg
     path = cas.tmp_path(".wav")
     write_wav(path, out, sr)
     key = cas.put_file(path, move=True)

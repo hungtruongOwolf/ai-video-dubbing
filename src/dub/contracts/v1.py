@@ -624,6 +624,23 @@ class VoicedRes(Model):
     dur_ms: int
 
 
+class PauseReq(Model):
+    """Lengthen a take's pauses at its text's breaks (dub.ops.phrases.lengthen_pauses)."""
+
+    audio_key: str
+    stops: int  # sentence breaks inside the line (. ! ? ...)
+    commas: int  # other breaks (, ; :)
+    stop_ms: int  # a pause at a sentence break is lengthened to at least this...
+    comma_ms: int  # ...and one at a comma to this
+    max_ms: int  # the take never gets longer than this
+
+
+class PauseRes(Model):
+    audio_key: str  # the same key when nothing changed
+    dur_ms: int
+    inserts: list[tuple[int, int]] = []  # (where in the take, ms of silence added there)
+
+
 class JoinReq(Model):
     """Clips joined into one, with a short silence between them (dub.ops.self_ref)."""
 

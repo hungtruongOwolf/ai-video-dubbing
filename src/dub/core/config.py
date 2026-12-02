@@ -120,6 +120,13 @@ class Langpack(Cfg):
     # ...and a voiced rate (pauses left out) the dub's speech is slowed down to (atempo, never
     # under timing.phrase_rate's floor in all), into the silence after the line; None = off
     comfort_voiced_per_s: float | None = None
+    # M18: the shortest pause at a sentence break and at a comma inside a dubbed line (the
+    # silence after the line pays for it, timing.pause_lengthen); None = as voiced
+    pause_stop_ms: int | None = None
+    pause_comma_ms: int | None = None
+    # M18: a take of the full wording faster than this many units per voiced second (at the
+    # actor's pace) is voiced from its checked short wording too (timing.rushed_short)
+    rushed_voiced_per_s: float | None = None
     joiner: str = " "  # "" for zh/ja/th
     # M8: a short line takes longer than its units at the average rate (the onset, the
     # lengthened last syllable). Its planned length is multiplied by short_boost up to
@@ -216,6 +223,12 @@ class TimingCfg(Cfg):
     # M16: an exact engine is asked for at least the line at the langpack's comfortable rate
     # (comfort_units_per_s, at the actor's pace), within the line's room
     comfort: bool = True
+    # M18: pauses at the text's breaks lengthened to the langpack's pause_stop_ms /
+    # pause_comma_ms, into the line's own half of the gap after it, before the slowdown
+    pause_lengthen: bool = True
+    # M18: a line still rushed after its timing (langpack rushed_voiced_per_s) is voiced from
+    # its short wording when the LLM check found it says the same (mt.check_short)
+    rushed_short: bool = True
     # A line is planned at the actor's pace in it (dub.ops.pace): (their rate in the line /
     # their median rate) ** pace_follow, within pace_range; 0 = every line at the average rate
     pace_follow: float = 0.7
@@ -283,6 +296,9 @@ class TranslateCfg(Cfg):
     # M14 (final profile): an LLM checks every short wording against the full one; a short
     # that loses or changes the meaning is corrected, or dropped when nothing shorter keeps it
     check_short: bool = True
+    # M18: a rewrite (a fast line shortened while voicing) is checked the same way: one that
+    # loses meaning takes the LLM's corrected wording, else the line keeps its wording
+    check_rewrite: bool = True
     check_short_items: int = 60  # lines per call
     # the language pair's style guides and the reviewer's corrections in the translator's and
     # the rewriter's prompt (dub.ops.style); past max_lessons, the ones closest to the window
@@ -334,6 +350,12 @@ class VoiceCfg(Cfg):
     # ...and every line with a clear emotion is voiced from its clip saying sentences of the
     # LINE's emotion (one reference per clip and emotion), the clip's own emotion aside
     self_ref_emotion_lines: bool = True
+    # M18: a line with a clear emotion whose take emotion2vec hears with p(that emotion) under
+    # emotion_retake_below gets this many more takes (at once); the one heard most in the
+    # emotion is kept among those that pass the QA gate (0 = off)
+    emotion_retakes: int = 2
+    emotion_retake_below: float = 0.3
+    emotion_retake_margin: float = 0.15
 
 
 class SpeakersCfg(Cfg):

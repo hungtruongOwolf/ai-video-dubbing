@@ -12,6 +12,13 @@ units_per_s: 4.7               # E7: OmniVoice (cross-lingual clone) loses words
 # lengthens its pauses) or how slow its reference is (experiments/ref_rate.py): a line faster
 # than this is played slower, down to 0.9x in all (the owner's 0.9-1.1), into its silence
 comfort_voiced_per_s: 5.2
+# M18: pauses inside a line at a full stop / a comma, at least (the actor's on the drama: 800 /
+# 505 ms at the median, p25 540; the dub's 640 / 400 with 2.5% of full stops under 200 ms)
+pause_stop_ms: 600
+pause_comma_ms: 400
+# M18: still this fast (syllables per voiced second) after its timing: the short wording, when
+# it was checked to say the same (the drama's p90 was 6.15 after the slowdown)
+rushed_voiced_per_s: 6.2
 joiner: " "
 # M8 (experiments/short_lines.py, 6 voices x 12 lines): lines of 4-6 syllables were understood
 # 67% of the time at the average rate, 96% at 1.6x, 75% at 2x; 2-3 syllables 19% -> 31-33%

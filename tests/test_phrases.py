@@ -129,3 +129,59 @@ def test_align_moves_the_second_phrase_to_the_actors(tmp_path):
     assert ms(1100, 1450) < 0.01  # silent through the actor's pause
     assert ms(1550, 2400) > 0.1  # speaking with the actor again
     assert abs(res.dur_ms - 2500) < 60
+
+
+def test_breaks_split_into_sentence_breaks_and_commas():
+    assert phrases.split_breaks("Ừ. Chuyện đính hôn, thật sự xin lỗi cô.") == (1, 1)
+    assert phrases.split_breaks("Hả?! Sao... thế à, anh") == (2, 1)
+    assert phrases.split_breaks("Sao?!") == (0, 0)
+
+
+def test_the_longest_silences_are_the_breaks_and_are_lengthened():
+    # silences of 300, 150 and 90 ms; one sentence break and one comma
+    regions = [(0, 1000), (1300, 2000), (2150, 2500), (2590, 3000)]
+    adds = phrases.pause_adds(regions, 1, 1, 600, 400, 2000)
+    assert adds == [(1000, 1300, 300), (2000, 2150, 250)]
+    # not enough room: both in proportion
+    adds = phrases.pause_adds(regions, 1, 1, 600, 400, 275)
+    assert adds == [(1000, 1300, 150), (2000, 2150, 125)]
+    # a silence already long enough, or too short to be a pause, is left alone
+    assert phrases.pause_adds([(0, 500), (1200, 1500)], 1, 0, 600, 400, 2000) == []
+    assert phrases.pause_adds([(0, 500), (600, 900)], 1, 0, 600, 400, 2000) == []
+    assert phrases.pause_adds(regions, 1, 1, 600, 400, 20) == []
+
+
+def test_words_move_with_the_silences_inserted_before_them():
+    ins = [(1150, 300), (2075, 250)]
+    assert phrases.shifted(1000, ins) == 1000
+    assert phrases.shifted(1300, ins) == 1600
+    assert phrases.shifted(2200, ins) == 2750
+
+
+def test_lengthen_pauses_inserts_silence_inside_the_pause(tmp_path):
+    from dub.contracts.v1 import PauseReq
+
+    sr = 24000
+    t = np.arange(sr) / sr
+    tone = (0.3 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
+    take = np.concatenate([tone, np.zeros(sr * 3 // 10, np.float32), tone[: sr // 2]])
+    cas = CAS(tmp_path / "cas")
+    src = tmp_path / "take.wav"
+    write_wav(src, take, sr)
+    key = cas.put_file(src)
+    res = phrases.lengthen_pauses(
+        PauseReq(audio_key=key, stops=1, commas=0, stop_ms=600, comma_ms=400, max_ms=3000), cas
+    )
+    assert res.audio_key != key and len(res.inserts) == 1
+    pos, add = res.inserts[0]
+    assert 1000 < pos < 1300 and add == 300 and abs(res.dur_ms - 2100) < 15
+    out, _ = read_wav(cas.path(res.audio_key))
+    env = np.abs(out[:, 0])
+    ms = lambda a, b: env[a * sr // 1000 : b * sr // 1000].max()  # noqa: E731
+    assert ms(1010, 1590) < 0.01  # one pause of 600 ms
+    assert ms(1620, 2050) > 0.1  # the second sentence, later
+    # no room: unchanged
+    same = phrases.lengthen_pauses(
+        PauseReq(audio_key=key, stops=1, commas=0, stop_ms=600, comma_ms=400, max_ms=1800), cas
+    )
+    assert same.audio_key == key and not same.inserts

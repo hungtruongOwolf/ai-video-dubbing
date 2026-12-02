@@ -56,6 +56,8 @@ from dub.contracts.v1 import (
     LineLevelReq,
     MasterReq,
     MediaInfo,
+    PauseReq,
+    PauseRes,
     PhraseReq,
     PhraseRes,
     Placement,
@@ -765,10 +767,13 @@ async def run_job(
         m: ProviderManifest,
         take: int = 0,
         longer: float = 1.0,
+        same_voice: bool = False,
     ) -> SynthReq:
         # take 0 in the delivery of the line (M12); retakes and other engines in the speaker's
-        # usual voice, the safe one when a take failed the QA gate
-        ref = (line_refs.get(u.id) if take == 0 else None) or refs.for_speaker(u.speaker)
+        # usual voice, the safe one when a take failed the QA gate; emotion retakes (M18,
+        # `same_voice`) in the line's own delivery: only the seed changes
+        ref = (line_refs.get(u.id) if take == 0 or same_voice else None) or refs.for_speaker(
+            u.speaker)  # fmt: skip
         if ref is not None and m.caps.ref_accent:  # a reference in the target language
             lab = line_label.get(u.id)  # M16: in the line's own emotion when it has a clear one
             ref = (self_refs.by_emotion.get((ref.audio_key, lab)) if lab else None) or (
@@ -1140,6 +1145,10 @@ async def run_job(
     wordings: dict[str, list[dict[str, Any]]] = {}
     phrased: dict[str, PhraseRes] = {}  # lines re-timed to their actor's pauses
     slowed: dict[str, float] = {}  # lines played slower to a comfortable rate (M16)
+    paused: dict[str, PauseRes] = {}  # lines whose pauses at text breaks were lengthened (M18)
+    emo_retaken: dict[str, dict[str, Any]] = {}  # clear-emotion lines given more takes (M18)
+    rushed: dict[str, dict[str, Any]] = {}  # rushed lines voiced from their short wording too
+    rewrite_checks: dict[str, str] = {}  # line -> kept | corrected | lost (M18)
     prosody_stats: dict[str, Any] = {}
     phrase_reverted: list[str] = []  # ...whose re-timed take the back-check no longer heard
     levels: dict[str, LineLevel] = {}  # unit id -> its level and the original's (mix gains)
@@ -1234,7 +1243,42 @@ async def run_job(
                     u, rw.text, tr_u, sheet.cast, spec.tgt_lang, generic
                 ):
                     return None
+                if tcfg.check_rewrite:
+                    return await meaning_kept(text, rw.text)
                 return rw.text
+
+            async def meaning_kept(text: str, new: str) -> str | None:
+                """M18: a rewrite checked against the wording it shortens, as the short
+                wordings are (mt.check_short): until now only its forms of address were (39
+                rewrites on the 38-minute drama). One that loses meaning takes the checker's
+                corrected wording when that is shorter and keeps the forms of address; else
+                None: the line keeps its wording and is sped up or runs into its pauses."""
+                unit = tgt_lp.speech_unit
+                try:
+                    res: ShortCheck = await cx.call("mt.check_short", ShortCheckReq(
+                        src_lang=src_lang, tgt_lang=spec.tgt_lang, speech_unit=unit,
+                        summary=sheet.summary, items=[ShortItem(
+                            unit_id=u.id, speaker=u.speaker, start_ms=u.start_ms,
+                            source_text=u.text, target=text, short=new,
+                            target_units=count_units(text, unit),
+                            short_units=count_units(new, unit),
+                        )],
+                    ), subject=u.id)  # fmt: skip
+                except (RoutingError, ProviderError):
+                    return new  # unchecked, as before M18
+                v = next((x for x in res.items if x.unit_id == u.id), None)
+                if v is None or v.ok:
+                    rewrite_checks[u.id] = "kept"
+                    return new
+                fix = (v.short or "").strip()
+                if fix and count_units(fix, unit) < count_units(text, unit) and not (
+                    tr_u and address_ops.check_line(u, fix, tr_u, sheet.cast, spec.tgt_lang,
+                                                    generic)
+                ):  # fmt: skip
+                    rewrite_checks[u.id] = "corrected"
+                    return fix
+                rewrite_checks[u.id] = "lost"
+                return None
 
             async with sem:
                 # Exact-duration engines: the fit is known before synthesis, so a line that is
@@ -1254,11 +1298,13 @@ async def run_job(
                             break
                         text, variant, pred = new, "rewrite", predict_for(u, new)
 
-                async def one_take(text: str, pred: int, k: int, longer: float = 1.0):
+                async def one_take(text: str, pred: int, k: int, longer: float = 1.0,
+                                   same_voice: bool = False):  # fmt: skip
                     def make_req(
                         m: ProviderManifest, text=text, pred=pred, seed=base_seed + 1000 * k
                     ) -> SynthReq:
-                        return synth_request(u, text, pred, seed, m, take=k, longer=longer)
+                        return synth_request(u, text, pred, seed, m, take=k, longer=longer,
+                                             same_voice=same_voice)  # fmt: skip
 
                     take: SynthRes = await cx.call(
                         "tts.synthesize", make_req, facts=line_facts(u, text), subject=u.id
@@ -1324,7 +1370,58 @@ async def run_job(
                         best = await engine_retry(
                             u, text, pred, base_seed, lf, best, fact="take.qa_retry"
                         )
-                    return best
+                    return await emotion_retake(text, pred, best)
+
+                async def emotion_p(b, lab: str) -> float | None:
+                    """emotion2vec's probability of `lab` in a take."""
+                    try:
+                        r: Emotions = await cx.call(
+                            "audio.emotion", EmotionReq(items=[(b[2].audio_key, 0, 0)]),
+                            subject=u.id,
+                        )  # fmt: skip
+                    except (RoutingError, ProviderError):
+                        return None
+                    labels = r.labels or emotion_labels
+                    sc = r.scores[0] if r.scores else []
+                    return sc[labels.index(lab)] if sc and lab in labels else None
+
+                async def emotion_retake(text: str, pred: int, best):
+                    """M18: a line with a clear emotion whose take is not heard in it gets
+                    `voice.emotion_retakes` more takes in its own voice (other seeds); the one
+                    heard most in the emotion is kept among those that pass the QA gate. On
+                    the 38-minute drama, 68 of the 136 clear lines were heard neutral (sad 19
+                    of 34, angry 17 of 28); emotion2vec's median p of the line's emotion 0.01."""
+                    lab = line_label.get(u.id)
+                    n = vc.emotion_retakes
+                    if not (lab and n > 0 and inline_qa and best[0] is not None
+                            and best[0].passed and emotion_labels):  # fmt: skip
+                        return best
+                    p0 = await emotion_p(best, lab)
+                    if p0 is None or p0 >= vc.emotion_retake_below:
+                        return best
+                    alts = await asyncio.gather(*(
+                        one_take(text, pred, EMOTION_TAKE + j, best[0].longer, same_voice=True)
+                        for j in range(n)
+                    ))  # fmt: skip
+                    good = [b for b in alts if b[0] is not None and b[0].passed]
+                    ps = await asyncio.gather(*(emotion_p(b, lab) for b in good))
+                    scored = [(p, b) for p, b in zip(ps, good, strict=True) if p is not None]
+                    top = max(scored, key=lambda x: x[0], default=None)
+                    taken = top is not None and top[0] >= p0 + vc.emotion_retake_margin
+                    emo_retaken[u.id] = {
+                        "label": lab, "p_first": round(p0, 3), "passed": len(good),
+                        "p_best": round(top[0], 3) if top else None, "taken": taken,
+                    }  # fmt: skip
+                    return top[1] if taken else best
+
+                async def voiced_rate(best, text: str, fit: Fit) -> float:
+                    """Units per voiced second of a take as the fit plays it."""
+                    vo: VoicedRes = await cx.local(
+                        "audio.voiced", phrase_ops.voiced,
+                        AudioReq(audio_key=best[2].audio_key), VoicedRes, subject=u.id,
+                    )  # fmt: skip
+                    n = count_units(text, tgt_lp.speech_unit)
+                    return n / max(0.3, vo.voiced_ms / 1000) * max(fit.stretch, 1e-6)
 
                 def fit_of(best, text: str, pred: int) -> Fit:
                     synth, trimmed = best[1], best[2]
@@ -1364,6 +1461,15 @@ async def run_job(
                     the pace it measured the full one fits the line's room ("Hôm nay thiếu gia
                     chưa bú no" ended 230 ms before its slot did: "còn chưa" fits)."""
                     cands: list[tuple[str, str]] = []
+                    rush = None
+                    if (t.rushed_short and tgt_lp.rushed_voiced_per_s and n_short_checked
+                            and variant == "target" and best[1].exact and tr_u.short.strip()
+                            and count_units(tr_u.short, tgt_lp.speech_unit)
+                            < count_units(text, tgt_lp.speech_unit)):  # fmt: skip
+                        r_now = await voiced_rate(best, text, fit)
+                        if r_now > tgt_lp.rushed_voiced_per_s * max(1.0, pace_of(u)):
+                            rush = r_now
+                            cands.append(("short", tr_u.short))
                     if variant == "short" and (not best[1].exact or (
                         t.variant_room and _fits_at_pace(
                             best[2].dur_ms, count_units(text, tgt_lp.speech_unit),
@@ -1397,6 +1503,26 @@ async def run_job(
                         alt_pred = predict_for(u, alt)
                         alt_best = voiced_alts[i] or await voice(alt, alt_pred)
                         alt_fit = fit_of(alt_best, alt, alt_pred)
+                        if rush is not None and name == "short":
+                            # M18: the full wording was rushed; its checked short one is taken
+                            # when it is heard right (or the full one was not), fits, and
+                            # its speech is clearly slower
+                            r_alt = await voiced_rate(alt_best, alt, alt_fit)
+                            heard = alt_best[0] is None or alt_best[0].passed or (
+                                best[0] is not None and not best[0].passed)  # fmt: skip
+                            ok = (heard and "overflow" not in alt_fit.flags
+                                  and r_alt <= rush - RUSH_GAIN)  # fmt: skip
+                            rushed[u.id] = {"full": round(rush, 2), "short": round(r_alt, 2),
+                                            "taken": ok}  # fmt: skip
+                            if ok:
+                                note(name, alt, alt_best, alt_fit, "taken: full one rushed")
+                                text, variant, pred, best, fit = (
+                                    alt, name, alt_pred, alt_best, alt_fit)  # fmt: skip
+                            else:
+                                note(name, alt, alt_best, alt_fit, "left: not slower")
+                            if best[0] is None or best[0].passed:
+                                break
+                            continue
                         fuller = VARIANT_ORDER[name] > VARIANT_ORDER[variant]
                         # never trade a take that fits its slot for one that overruns it (a
                         # fuller wording for an underfilled line overran on 5 drama lines)
@@ -1510,6 +1636,23 @@ async def run_job(
                         phrased[u.id] = ph
                         pieces = ph.pieces
                         stretched = AudioRes(audio_key=ph.audio_key, dur_ms=ph.dur_ms)
+                nxt_start = units[i + 1].start_ms if i + 1 < len(units) else u.end_ms + 2000
+                max_end = min(nxt_start - 120, max(u.end_ms, (u.end_ms + nxt_start) // 2))
+                stops, commas = phrase_ops.split_breaks(text)
+                if t.pause_lengthen and tgt_lp.pause_stop_ms and stops + commas:
+                    # M18: the owner heard full stops too short: a pause at a text break is
+                    # lengthened first, into the line's own half of the gap after it
+                    pz: PauseRes = await cx.local(
+                        "audio.pauses", phrase_ops.lengthen_pauses,
+                        PauseReq(audio_key=stretched.audio_key, stops=stops, commas=commas,
+                                 stop_ms=tgt_lp.pause_stop_ms,
+                                 comma_ms=tgt_lp.pause_comma_ms or tgt_lp.pause_stop_ms,
+                                 max_ms=max(stretched.dur_ms, max_end - fit.start_ms)),
+                        PauseRes, subject=u.id,
+                    )  # fmt: skip
+                    if pz.inserts:
+                        paused[u.id] = pz
+                        stretched = AudioRes(audio_key=pz.audio_key, dur_ms=pz.dur_ms)
                 if t.comfort and tgt_lp.comfort_voiced_per_s:
                     # M16: OmniVoice reads ~5.5-5.7 syllables per voiced second, "rushed": a
                     # faster line is played slower into the silence after it (own half of the
@@ -1522,8 +1665,6 @@ async def run_job(
                         "audio.voiced", phrase_ops.voiced,
                         AudioReq(audio_key=stretched.audio_key), VoicedRes, subject=u.id,
                     )  # fmt: skip
-                    nxt_start = units[i + 1].start_ms if i + 1 < len(units) else u.end_ms + 2000
-                    max_end = min(nxt_start - 120, max(u.end_ms, (u.end_ms + nxt_start) // 2))
                     # at the actor's pace: a line the actor says fast (anger) is not slowed
                     # below it (the first run slowed them: same top emotion 0.243 -> 0.213)
                     slow = phrase_ops.comfort_slowdown(
@@ -1558,6 +1699,12 @@ async def run_job(
                         words = [w.model_copy(update={
                             "start_ms": round(phrase_ops.warp(pieces, w.start_ms)),
                             "end_ms": round(phrase_ops.warp(pieces, w.end_ms)),
+                        }) for w in words]  # fmt: skip
+                    if u.id in paused:
+                        ins = paused[u.id].inserts
+                        words = [w.model_copy(update={
+                            "start_ms": round(phrase_ops.shifted(w.start_ms, ins)),
+                            "end_ms": round(phrase_ops.shifted(w.end_ms, ins)),
                         }) for w in words]  # fmt: skip
                     if u.id in slowed:
                         words = _scale(words, 1 / slowed[u.id])
@@ -1597,6 +1744,12 @@ async def run_job(
                 flags.append("phrases")
             if u.id in slowed:
                 flags.append("slowed")  # played slower to a comfortable rate (M16)
+            if u.id in paused:
+                flags.append("paused")  # pauses at its text's breaks lengthened (M18)
+            if emo_retaken.get(u.id, {}).get("taken"):
+                flags.append("emotion_retake")  # a take heard more in its emotion (M18)
+            if rushed.get(u.id, {}).get("taken"):
+                flags.append("rushed_short")  # its short wording: the full one was rushed
             return Placement(
                 unit_id=u.id,
                 speaker=u.speaker,
@@ -1799,6 +1952,20 @@ async def run_job(
         )
     if phrase_reverted:
         metrics["phrase_reverted"] = len(phrase_reverted)
+    if paused:  # M18
+        adds = sorted(sum(a for _, a in p.inserts) for p in paused.values())
+        metrics["pauses_lengthened_lines"] = len(paused)
+        metrics["pauses_lengthened"] = sum(len(p.inserts) for p in paused.values())
+        metrics["pause_added_ms_p50"] = adds[len(adds) // 2]
+    if emo_retaken:
+        metrics["emotion_retake_lines"] = len(emo_retaken)
+        metrics["emotion_retake_taken"] = sum(1 for e in emo_retaken.values() if e["taken"])
+    if rushed:
+        metrics["rushed_lines"] = len(rushed)
+        metrics["rushed_short_taken"] = sum(1 for r in rushed.values() if r["taken"])
+    if rewrite_checks:
+        for k in ("kept", "corrected", "lost"):
+            metrics[f"rewrite_{k}"] = sum(1 for v in rewrite_checks.values() if v == k)
     metrics.update({f"speakers_{k}": v for k, v in speaker_stats.items()
                     if k not in ("names", "kinds", "auto_original", "unsure_spans")})  # fmt: skip
     if "auto_original" in speaker_stats:
@@ -2085,6 +2252,11 @@ def _prefer_take(
         return new.passed
     return fuller if new.passed else new.score > cur.score
 
+
+# M18: emotion retakes use takes from this index on (seeds base + 1000 * k), past the QA's
+EMOTION_TAKE = 10
+# M18: a rushed line's short wording must speak at least this many units per second slower
+RUSH_GAIN = 0.3
 
 DIAR_STEP = 0.1
 DIAR_FLOOR = 0.7
