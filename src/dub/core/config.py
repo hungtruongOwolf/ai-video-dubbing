@@ -204,6 +204,9 @@ class TimingCfg(Cfg):
     phrase_align: bool = True
     phrase_pause_ms: int = 250  # the actor's pauses shorter than this are not pauses
     phrase_rate: tuple[float, float] = (0.9, 1.1)
+    # M16: the take's pauses at the text's own breaks (. ! ? … , ; : inside the line) are not
+    # shortened where the actor speaks through them
+    phrase_keep_punct: bool = True
     # A line is planned at the actor's pace in it (dub.ops.pace): (their rate in the line /
     # their median rate) ** pace_follow, within pace_range; 0 = every line at the average rate
     pace_follow: float = 0.7

@@ -656,6 +656,7 @@ class PhraseReq(Model):
     # than this: the line at timing.min_rate
     speech_max_ms: int | None = None
     engine: str = "atempo"  # atempo | rubberband
+    keep_breaks: int = 0  # the text's breaks inside the line: that many pauses never shortened
 
 
 class PhraseRes(Model):

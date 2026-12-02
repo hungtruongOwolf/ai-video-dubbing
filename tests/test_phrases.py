@@ -50,6 +50,18 @@ def test_a_long_pause_the_actor_speaks_through_is_shortened():
     assert abs(first.rate - 0.9) < 0.01  # slowed down, but no more than the floor
 
 
+def test_the_texts_own_breaks_keep_their_pauses_where_the_actor_speaks_through():
+    # "Ừ. Chuyện đính hôn, thật sự xin lỗi cô.": two breaks; the take pauses at both (400 and
+    # 300 ms) and once more (250 ms) where the text has none; the actor speaks through all
+    take = [(0, 500), (900, 1500), (1800, 2400), (2650, 3000)]
+    p = phrases.plan([(0, 3100)], take, end_max_ms=3200)
+    assert p is not None and p.shortened == 3
+    p = phrases.plan([(0, 3100)], take, end_max_ms=3200, keep_breaks=2)
+    assert p is not None and p.shortened == 1  # only the pause the text does not mark
+    assert phrases.text_breaks("Ừ. Chuyện đính hôn, thật sự xin lỗi cô.") == 2
+    assert phrases.text_breaks("Ngồi xuống đi.") == 0 and phrases.text_breaks("Hả?! Sao...") == 1
+
+
 def test_a_take_is_not_slowed_below_min_rate_to_meet_its_actor():
     # as above, the take is slowed to fill the actor's phrase: 0.9x at most
     take = [(0, 900), (1300, 2000)]

@@ -29,6 +29,7 @@ The line keeps its onset (the timing fit placed it) and never ends later than `e
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 import numpy as np
@@ -129,6 +130,7 @@ def plan(
     rate_hi: float = 1.1,
     min_gap_ms: int = 60,
     speech_max_ms: int | None = None,
+    keep_breaks: int = 0,
 ) -> Plan | None:
     """The take's speech pieces and where they play, or None when nothing should change.
 
@@ -156,6 +158,13 @@ def plan(
     )
     by_gap = {j: i for i, j in pairs}
     shorten = {j for j, (a, b) in enumerate(gaps) if j not in by_gap and b - a > long_pause_ms}
+    if keep_breaks and shorten:
+        # the text's own breaks (full stops, commas inside the line) keep their pause even where
+        # the actor speaks through: the take's longest silences are those (M16: the drama had
+        # 208 such pauses cut to 100 ms; the owner heard the full stops too short, the speech
+        # rushed)
+        longest = sorted(shorten, key=lambda j: gaps[j][1] - gaps[j][0], reverse=True)
+        shorten -= set(longest[:keep_breaks])
     if not pairs and not shorten:
         return None
     # cut the take at the matched and the shortened silences: groups of pieces, one group per
@@ -207,6 +216,15 @@ def plan(
     if all(abs(p.out0 - p.src0) < 20 and abs(p.out1 - p.src1) < 20 for p in pieces):
         return None
     return Plan(pieces, matched=len(pairs), shortened=len(shorten))
+
+
+_BREAK = re.compile(r"[.!?…,;:]+(?=\s+\S)")
+
+
+def text_breaks(text: str) -> int:
+    """Breaks inside a line: punctuation followed by more words ("Ừ. Chuyện đính hôn, thật
+    sự xin lỗi cô." has 2)."""
+    return len(_BREAK.findall(text))
 
 
 def rate_bounds(stretch: float, phrase_rate: tuple[float, float]) -> tuple[float, float]:
@@ -279,6 +297,7 @@ def align(req: PhraseReq, cas: CAS) -> PhraseRes:
         [tuple(r) for r in req.actor], take_regions(mono, sr, min_gap_ms=req.cut_ms),
         end_max_ms=req.end_max_ms, pause_ms=req.pause_ms, cut_ms=req.cut_ms,
         rate_lo=req.rate_lo, rate_hi=req.rate_hi, speech_max_ms=req.speech_max_ms,
+        keep_breaks=req.keep_breaks,
     )  # fmt: skip
     if p is None:
         return PhraseRes(audio_key=req.audio_key, dur_ms=dur)

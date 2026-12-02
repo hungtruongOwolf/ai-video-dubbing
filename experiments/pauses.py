@@ -67,9 +67,9 @@ def silences(x: np.ndarray, sr: int) -> tuple[list[int], int, int]:
             run += 1
         else:
             if run * FRAME_MS >= MIN_SIL_MS:
-                gaps.append(run * FRAME_MS)
+                gaps.append(int(run * FRAME_MS))
             run = 0
-    span = (b - a) * FRAME_MS
+    span = int((b - a) * FRAME_MS)
     return gaps, span - sum(gaps), span
 
 

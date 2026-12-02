@@ -1461,7 +1461,9 @@ async def run_job(
                                   rate_lo=rate_lo, rate_hi=rate_hi,
                                   speech_max_ms=round(floor_ref(text) / t.min_rate)
                                   if synth.exact and t.min_rate else None,
-                                  engine=engine),
+                                  engine=engine,
+                                  keep_breaks=phrase_ops.text_breaks(text)
+                                  if t.phrase_keep_punct else 0),
                         PhraseRes, subject=u.id,
                     )  # fmt: skip
                     if ph.pieces and qa is not None and qa.passed:
