@@ -184,11 +184,6 @@ def exact_target_ms(
     planned at 1.6x their linear length in slots of 0.2-0.7 s came out longer than their room
     and were then sped up by up to 1.41x (M15: 23 of 168 short lines over 1.1x)."""
     lo, hi = natural_ms / safe[1], natural_ms / safe[0]
-    if linear_ms and linear_ms > natural_ms:
-        # M16: the slowest a take may be is measured against the average rate, not against an
-        # actor's quick pace (dub.ops.pace): a fast actor who paused a lot left the dub reading
-        # 29 syllables in 6.06 s of a 7.15 s slot, 6.2 per voiced second, "rushed"
-        hi = linear_ms / safe[0]
     if linear_ms and min_rate:
         hi = min(hi, linear_ms / min_rate)
     if room_ms:
