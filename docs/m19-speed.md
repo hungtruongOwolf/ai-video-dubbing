@@ -53,3 +53,19 @@ The first fresh benchmark stopped at the voicing: `Disk quota exceeded` on the 8
 two candidate-only envs (f5, tts2) that candidate pods now install on their own disk. The next
 pod could not even fetch the code. Removed: those envs, two unused models, 1 GB of
 unreferenced files (`dub gc --remote`).
+
+## Algorithms and data structures (the owner: "it works, but is it optimised?")
+
+Profiled from the fresh run's trace (`dub bench speed`): the CPU lane was busy 26% of the job,
+the GPU lanes 53% (TTS) and 65% (ASR), and the volume ran out twice. So the changes go where
+the time and the bytes are, not into the CPU code (whose pitch tracker, for one, is already a
+vectorised FFT YIN).
+
+| Problem | Change | Measured |
+|---|---|---|
+| A batch of TTS lines is padded to its longest line: 0.5 s and 8 s lines in one batch spend most of it on padding | the worker fills a batch with the queued lines closest in length to the oldest one (`limits.batch_by_length`; the oldest is always taken, so nothing starves) | (below) |
+| Every voice clip voiced all 8 neutral sentences (and 8 per emotion) before 2 were picked: 1096 of the job's 2021 TTS calls, each with an ASR, a language ID and an embedding | candidates in rounds (`voice.self_ref_rounds`): a clip stops once 2 of a group pass; 0 keeps the old exhaustive search, byte-identical (343 call keys checked on a fake-engine scenario) | (below) |
+| The clean-up read 126 142 memo entries and 41 748 CAS files one at a time on network storage (each a round trip): 10-20 minutes, past the pod's idle limit | the reads and stats run in 32 threads | 126 142 entries read in 29 s; a whole forget + sweep in 31-54 s |
+| A full-length WAV of the dub (≈105 MB per 38 minutes) was stored for every run, read only by the mastering | `audio.export` joins the tiles into a temporary file and masters it; only the .m4a is stored | 96 such WAVs held 10.1 GB of the 80 GB volume |
+| The pod's job database lived in /tmp: a video dubbed on an earlier pod could not be forgotten (0 results found) | each job folder keeps its call keys (`calls.txt`) on the volume | |
+| The idle watchdog did not count a running clean-up | it does | |
