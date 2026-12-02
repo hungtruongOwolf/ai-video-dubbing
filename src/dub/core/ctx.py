@@ -171,14 +171,27 @@ class Ctx:
         self._prompt_cache: dict[str, str] = {}
 
     # ------------------------------------------------------------ helpers
-    def _prompt_params(self, m: ProviderManifest, op: str) -> dict[str, Any]:
-        name = m.prompt_files.get(op)
-        if not name:
-            return {}
+    def _prompt_hash(self, name: str) -> str:
         if name not in self._prompt_cache:
             text = (self.cfg.prompts_dir / name).read_text(encoding="utf-8")
             self._prompt_cache[name] = hash_bytes(text.encode("utf-8"))
-        return {"prompt_file": name, "prompt_hash": self._prompt_cache[name]}
+        return self._prompt_cache[name]
+
+    def _prompt_params(
+        self, m: ProviderManifest, op: str, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """The op's prompt file and hash. A prompt registered as "op+param" is one the op
+        reads only with that param on: its hash joins the key only then, so the keys of runs
+        with the param off do not change."""
+        out: dict[str, Any] = {}
+        name = m.prompt_files.get(op)
+        if name:
+            out = {"prompt_file": name, "prompt_hash": self._prompt_hash(name)}
+        for entry, extra in m.prompt_files.items():
+            base, _, flag = entry.partition("+")
+            if flag and base == op and (params or {}).get(flag):
+                out[f"prompt_hash+{flag}"] = self._prompt_hash(extra)
+        return out
 
     def _lookup(self, key: str) -> dict[str, Any] | None:
         if self.fresh and key not in self._mine:
@@ -216,13 +229,13 @@ class Ctx:
     def params_for(self, m: ProviderManifest, op: str) -> dict[str, Any]:
         """Manifest params, the manifest's params for this op, the profile's overrides, the
         run's --param overrides, then prompt hashes."""
-        return {
+        params = {
             **m.params,
             **m.op_params.get(op, {}),
             **self.router.profile.params.get(m.id, {}),
             **self.overrides.get(m.id, {}),
-            **self._prompt_params(m, op),
         }
+        return {**params, **self._prompt_params(m, op, params)}
 
     # ------------------------------------------------------------ provider calls
     async def call(

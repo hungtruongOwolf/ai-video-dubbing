@@ -13,6 +13,10 @@ params:
   reads_pauses: true           # text.boundaries: the request carries the pause after each word
   window_words: 400            # text.boundaries: words decided per call (plus 40 of context)
   window_lines: 300            # text.speakers: lines decided per call (plus 15 of context)
+  # parallel_windows_speakers: false   # to be measured. text.speakers: the cast of the whole
+  #   script in one call, then every window at the same time from it (not one after the
+  #   other). Written as a comment: every param is in the call key of every op, so the line
+  #   itself would re-run each cached translation. On: --param claude_cli.parallel_windows_speakers=true
 # Who says each line, read by a stronger model. On the zh drama (3 readings, voted; hand
 # labels of 177 subtitle cues): speaker changes that change voice F1 sonnet 0.84, opus 0.88,
 # fable 0.90; B-cubed F1 0.756 / 0.776 / 0.775; the readings agree on 71% / 93% of the lines.
@@ -29,6 +33,7 @@ prompt_files:                  # prompt text is hashed into the cache key
   mt.check_short: mt_check_short.v1.md
   text.boundaries: text_boundaries.v1.md
   text.speakers: text_speakers.v1.md
+  text.speakers+parallel_windows_speakers: text_speakers_cast.v1.md  # the cast, read first
 limits: {max_concurrency: 8}   # M5: rewrites of a 60-min final queue behind translation
 on_error:
   usage_limit: pause_then_retry

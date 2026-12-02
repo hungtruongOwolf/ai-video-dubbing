@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
+import threading
 
 import pytest
 
@@ -319,3 +321,188 @@ def test_a_wordless_line_may_come_back_empty():
     assert b.target == "啊啊啊" and b.note == "kept in the original audio"
     with pytest.raises(Exception, match="incomplete"):  # a real line still must come back
         to_batch(out, req.model_copy(update={"wordless": []}))
+
+
+# ---------------------------------------------------------------- text.speakers, parallel windows
+
+
+def _speakers_req(n):
+    from dub.contracts.v1 import SpeakerLine, SpeakersReq, SpeakerVoice
+
+    lines = [SpeakerLine(start_ms=i * 1000, end_ms=i * 1000 + 800, text=f"line {i}",
+                         voice="S1" if i % 2 else "S2") for i in range(n)]  # fmt: skip
+    voices = [SpeakerVoice(speaker="S1", gender="female", gender_conf=0.9)]
+    return SpeakersReq(lang="en", lines=lines, voices=voices)
+
+
+def _speakers_ctx(ctx, **params):
+    prm = {**ctx.params, "window_lines": 3, "context_lines": 1, **params}
+    return RunCtx(cas=ctx.cas, manifest=ctx.manifest, params=prm, prompts_dir=ctx.prompts_dir,
+                  log=ctx.log)  # fmt: skip
+
+
+def _char(cid, who, gender="unknown", kind="person"):
+    return {"id": cid, "who": who, "gender": gender, "kind": kind}
+
+
+def _window_of(stdin):
+    return int(re.search(r"\[DECIDE\]\n(\d+) ", stdin).group(1))
+
+
+def _flag(cmd, name):
+    return cmd[cmd.index(name) + 1]
+
+
+def test_speakers_param_off_makes_the_same_calls(cfg, ctx, monkeypatch):
+    """parallel_windows_speakers false (or absent): today's calls, one window after the other,
+    with the window prompt only."""
+    req = _speakers_req(5)
+    answers = {
+        0: {"characters": [_char("P1", "the employer", "female")],
+            "lines": [{"line": i, "speaker": "P1", "sure": True} for i in range(3)]},
+        3: {"characters": [_char("P2", "her husband", "male")],
+            "lines": [{"line": i, "speaker": "P2", "sure": True} for i in (3, 4)]},
+    }  # fmt: skip
+    runs = []
+    for params in ({}, {"parallel_windows_speakers": False}):
+        seen = []
+
+        def runner(cmd, stdin, env, timeout, seen=seen):
+            seen.append((cmd, stdin))
+            out = json.dumps(ok(answers[_window_of(stdin)]))
+            return subprocess.CompletedProcess(cmd, 0, out, "")
+
+        monkeypatch.setattr(ClaudeCLI, "runner", staticmethod(runner))
+        res = ClaudeCLI(cfg.providers["claude_cli"]).run(
+            "text.speakers", req, _speakers_ctx(ctx, **params)
+        )
+        assert res.speaker == ["P1", "P1", "P1", "P2", "P2"]
+        runs.append(seen)
+    assert runs[0] == runs[1] and len(runs[0]) == 2
+    system = (cfg.prompts_dir / "text_speakers.v1.md").read_text(encoding="utf-8")
+    assert all(_flag(cmd, "--system-prompt") == system for cmd, _ in runs[0])
+    assert runs[0][0][1] == (
+        "Language: en\n\n"
+        "Voices (audio model, weak evidence):\n"
+        "- V1: sounds female (confidence 0.90), age band unknown\n\n"
+        "Known characters (keep these ids):\n- none yet\n\n"
+        "[DECIDE]\n0 [00:00.0] V2: line 0\n1 [00:01.0] V1: line 1\n2 [00:02.0] V2: line 2\n"
+        "[/DECIDE]\n\n"
+        "Context after:\n3 [00:03.0] V1: line 3"
+    )
+    assert "- P1: the employer (female, person)" in runs[0][1][1]  # the second saw the first
+
+
+def test_speakers_parallel_windows_start_from_the_cast(cfg, ctx, monkeypatch):
+    """With the param on: one call for the cast of the whole script, then every window at the
+    same time (the barrier times out if they run one after the other), each given the cast."""
+    req = _speakers_req(9)  # windows 0-2, 3-5, 6-8
+    cast = {"characters": [_char("P1", "the employer", "female"),
+                           _char("P2", "the wet nurse", "female")]}  # fmt: skip
+    barrier = threading.Barrier(3, timeout=10)
+    seen = []
+    lock = threading.Lock()
+
+    def runner(cmd, stdin, env, timeout):
+        with lock:
+            seen.append((cmd, stdin))
+        if "[SCRIPT]" in stdin:
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(ok(cast)), "")
+        barrier.wait()  # all three windows are in flight before any of them answers
+        a = _window_of(stdin)
+        out = {"characters": [], "lines": [{"line": i, "speaker": "P1" if i % 2 else "P2",
+                                            "sure": True} for i in range(a, a + 3)]}  # fmt: skip
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(ok(out)), "")
+
+    monkeypatch.setattr(ClaudeCLI, "runner", staticmethod(runner))
+    res = ClaudeCLI(cfg.providers["claude_cli"]).run(
+        "text.speakers", req, _speakers_ctx(ctx, parallel_windows_speakers=True)
+    )
+    assert len(seen) == 4
+    cast_cmd, cast_stdin = seen[0]
+    assert "[SCRIPT]\n0 [00:00.0] V2: line 0\n" in cast_stdin
+    assert "8 [00:08.0] V2: line 8\n[/SCRIPT]" in cast_stdin
+    assert "[DECIDE]" not in cast_stdin and "Known characters" not in cast_stdin
+    cast_system = (cfg.prompts_dir / "text_speakers_cast.v1.md").read_text(encoding="utf-8")
+    assert _flag(cast_cmd, "--system-prompt") == cast_system
+    assert '"lines"' not in _flag(cast_cmd, "--json-schema")
+    windows = sorted(seen[1:], key=lambda s: _window_of(s[1]))
+    assert [_window_of(s) for _, s in windows] == [0, 3, 6]
+    for _, stdin in windows:
+        assert "- P1: the employer (female, person)" in stdin
+        assert "- P2: the wet nurse (female, person)" in stdin
+    assert res.speaker == ["P2", "P1", "P2", "P1", "P2", "P1", "P2", "P1", "P2"]
+    assert [c.id for c in res.characters] == ["P1", "P2"] and all(res.sure)
+
+
+def test_parallel_windows_merge_new_characters_by_name(cfg, ctx, monkeypatch):
+    """Two windows name the same new person ("the doctor" / "The Doctor.") with ids of their
+    own: one id. A different new person under the clashing id P3 keeps an id of its own."""
+    req = _speakers_req(9)
+    answers = {
+        0: {"characters": [_char("P3", "the doctor", "male")],
+            "lines": [{"line": 0, "speaker": "P1", "sure": True},
+                      {"line": 1, "speaker": "P3", "sure": True},
+                      {"line": 2, "speaker": "P1", "sure": True}]},
+        3: {"characters": [_char("P1", "the employer", "female"),
+                           _char("P7", "The Doctor.", "male")],
+            "lines": [{"line": 3, "speaker": "P7", "sure": True},
+                      {"line": 4, "speaker": "P1", "sure": False},
+                      {"line": 5, "speaker": "P7", "sure": True}]},
+        6: {"characters": [_char("P3", "the cook", "female")],
+            "lines": [{"line": 6, "speaker": "P3", "sure": True},
+                      {"line": 7, "speaker": "P1", "sure": True}]},  # line 8 left out
+    }  # fmt: skip
+    cast = {"characters": [_char("P1", "the employer", "female")]}
+
+    def runner(cmd, stdin, env, timeout):
+        out = cast if "[SCRIPT]" in stdin else answers[_window_of(stdin)]
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(ok(out)), "")
+
+    monkeypatch.setattr(ClaudeCLI, "runner", staticmethod(runner))
+    res = ClaudeCLI(cfg.providers["claude_cli"]).run(
+        "text.speakers", req, _speakers_ctx(ctx, parallel_windows_speakers=True)
+    )
+    assert [(c.id, c.who, c.gender) for c in res.characters] == [
+        ("P1", "the employer", "female"),
+        ("P2", "the doctor", "male"),
+        ("P3", "the cook", "female"),
+    ]
+    assert res.speaker == ["P1", "P2", "P1", "P2", "P1", "P2", "P3", "P1", "P3"]
+    # as one window after the other: a line left out takes the last speaker on its voice
+    assert res.sure == [True, True, True, True, False, True, True, True, False]
+
+
+def test_name_new_characters_keeps_different_people_apart():
+    from dub.contracts.v1 import Character
+    from dub.providers.claude_cli import LLMSpeakers, name_new_characters
+
+    cast = [Character(id="P1", who="Steward Sun", gender="male"),
+            Character(id="P2", who="a maid", gender="unknown")]  # fmt: skip
+
+    def window(chars, speakers):
+        return LLMSpeakers.model_validate({
+            "characters": chars,
+            "lines": [{"line": i, "speaker": s, "sure": True} for i, s in enumerate(speakers)],
+        })  # fmt: skip
+
+    outs = name_new_characters(
+        [
+            window([_char("P5", "steward sun", "male"), _char("P6", "the guard", "male")],
+                   ["P5", "P6", "P9"]),  # P9: lines given to an id the window did not name
+            window([_char("P5", "The maid", "female"), _char("P6", "the guard", "female")],
+                   ["P5", "P6", "P9"]),
+            window([_char("P1", "someone else", "male"), _char("P4", "unnamed", "male"),
+                    _char("P5", "the guard", "unknown")], ["P1", "P4", "P5"]),
+        ],
+        cast,
+    )  # fmt: skip
+    got = [[x.speaker for x in o.lines] for o in outs]
+    assert got[0] == ["P1", "P3", "P4"]  # the cast's name; a new guard; P9 gets a free id
+    # "The maid" is the cast's "a maid" (article and case aside; its gender was unknown); a
+    # female guard is not the male one; this window's P9 is not the first window's P9
+    assert got[1] == ["P2", "P5", "P6"]
+    # a cast id stays itself whatever the window calls it; "unnamed" never matches by name; a
+    # guard of unknown gender joins the first guard
+    assert got[2] == ["P1", "P7", "P3"]
+    assert [c.id for c in outs[2].characters] == ["P1", "P7", "P3"]

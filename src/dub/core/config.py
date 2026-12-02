@@ -74,7 +74,8 @@ class ProviderManifest(Cfg):
     params: dict[str, Any] = Field(default_factory=dict)
     # per-op params on top of `params` (e.g. a stronger LLM for one op only)
     op_params: dict[str, dict[str, Any]] = Field(default_factory=dict)
-    prompt_files: dict[str, str] = Field(default_factory=dict)  # op -> file in prompts/
+    # op -> file in prompts/; "op+param" -> a prompt the op reads only with that param on
+    prompt_files: dict[str, str] = Field(default_factory=dict)
     caps: Caps = Field(default_factory=Caps)
     limits: Limits = Field(default_factory=Limits)
     on_error: OnError = Field(default_factory=OnError)

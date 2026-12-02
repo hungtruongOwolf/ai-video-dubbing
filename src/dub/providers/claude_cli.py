@@ -22,6 +22,7 @@ Notes
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import re
@@ -173,6 +174,10 @@ class LLMWho(_S):
 class LLMSpeakers(_S):
     characters: list[LLMCharacter]
     lines: list[LLMWho]
+
+
+class LLMCast(_S):
+    characters: list[LLMCharacter]
 
 
 def inline_schema(model: type[BaseModel]) -> dict[str, Any]:
@@ -352,24 +357,32 @@ def _voice_label(speaker: str) -> str:
     return "V" + speaker[1:] if speaker[:1] == "S" else speaker
 
 
-def speakers_prompt(
-    req: SpeakersReq, known: list[Character], lo: int, a: int, b: int, hi: int
-) -> str:
-    def row(i: int) -> str:
-        ln = req.lines[i]
-        mark = "" if ln.captioned else "~ "
-        return f"{i} [{_clock(ln.start_ms)}] {_voice_label(ln.voice)}: {mark}{ln.text}"
+def _speaker_row(req: SpeakersReq, i: int) -> str:
+    ln = req.lines[i]
+    mark = "" if ln.captioned else "~ "
+    return f"{i} [{_clock(ln.start_ms)}] {_voice_label(ln.voice)}: {mark}{ln.text}"
 
+
+def _voices_part(req: SpeakersReq) -> str:
     voices = [
         f"- {_voice_label(v.speaker)}: sounds {v.gender} (confidence {v.gender_conf:.2f}), "
         f"age band {v.age_band}"
         for v in req.voices
     ]
+    return "Voices (audio model, weak evidence):\n" + "\n".join(voices or ["- no gender hints"])
+
+
+def speakers_prompt(
+    req: SpeakersReq, known: list[Character], lo: int, a: int, b: int, hi: int
+) -> str:
+    def row(i: int) -> str:
+        return _speaker_row(req, i)
+
     chars = [f"- {c.id}: {c.who} ({c.gender}, {c.kind})" for c in known]
     nl = "\n"
     parts = [
         f"Language: {req.lang}",
-        "Voices (audio model, weak evidence):" + nl + nl.join(voices or ["- no gender hints"]),
+        _voices_part(req),
         "Known characters (keep these ids):" + nl + nl.join(chars or ["- none yet"]),
     ]
     if lo < a:
@@ -378,6 +391,83 @@ def speakers_prompt(
     if b < hi:
         parts.append("Context after:" + nl + nl.join(row(i) for i in range(b, hi)))
     return (nl + nl).join(parts)
+
+
+def speakers_cast_prompt(req: SpeakersReq) -> str:
+    """The whole script, for the list of the people who speak in it (parallel windows)."""
+    nl = "\n"
+    rows = nl.join(_speaker_row(req, i) for i in range(len(req.lines)))
+    parts = [f"Language: {req.lang}", _voices_part(req), "[SCRIPT]" + nl + rows + nl + "[/SCRIPT]"]
+    return (nl + nl).join(parts)
+
+
+def _name_key(who: str) -> str:
+    """A character's name for matching: case, punctuation and a leading article aside."""
+    words = re.sub(r"[^\w\s]", " ", who.casefold()).split()
+    if words[:1] in (["the"], ["a"], ["an"]):
+        words = words[1:]
+    return " ".join(words)
+
+
+def _same_gender(g1: str, g2: str) -> bool:
+    return g1 == g2 or "unknown" in (g1, g2)
+
+
+def name_new_characters(outs: list[LLMSpeakers], cast: list[Character]) -> list[LLMSpeakers]:
+    """Windows read at the same time, each from the same cast, give the people the cast missed
+    ids of their own, and those clash (two windows' P7 may be two people). Each new character
+    takes the id of the cast member or earlier window's new character with the same name
+    (`_name_key`) and no conflicting gender, else a free id of its own (P<n>); an id a window
+    gives lines to without naming it gets a free id too. Returns the answers with those ids,
+    in window order."""
+    ids_in_cast = {c.id for c in cast}
+    taken = set(ids_in_cast)
+    numbers = itertools.count(1)
+    named: dict[str, list[str]] = {}  # name key -> ids with that name
+    gender = {c.id: c.gender for c in cast}
+
+    def fresh() -> str:
+        new = next(f"P{k}" for k in numbers if f"P{k}" not in taken)
+        taken.add(new)
+        return new
+
+    def file_under(key: str, cid: str) -> None:
+        if key not in ("", "unnamed"):  # placeholders name nobody
+            named.setdefault(key, []).append(cid)
+
+    for c in cast:
+        file_under(_name_key(c.who), c.id)
+    renamed = []
+    for out in outs:
+        ids: dict[str, str] = {}
+        for c in out.characters:
+            if c.id in ids_in_cast or c.id in ids:
+                continue  # the cast keeps its ids; a window naming one id twice: the first
+            key = _name_key(c.who)
+            fits = [i for i in named.get(key, []) if _same_gender(c.gender, gender[i])]
+            if fits:
+                ids[c.id] = fits[0]
+                if gender[fits[0]] == "unknown":
+                    gender[fits[0]] = c.gender
+            else:
+                ids[c.id] = fresh()
+                gender[ids[c.id]] = c.gender
+                file_under(key, ids[c.id])
+        for x in out.lines:
+            if x.speaker not in ids_in_cast and x.speaker not in ids:
+                ids[x.speaker] = fresh()
+        renamed.append(
+            LLMSpeakers(
+                characters=[
+                    c.model_copy(update={"id": ids.get(c.id, c.id)}) for c in out.characters
+                ],
+                lines=[
+                    x.model_copy(update={"speaker": ids.get(x.speaker, x.speaker)})
+                    for x in out.lines
+                ],
+            )
+        )
+    return renamed
 
 
 def merge_speakers(
@@ -502,6 +592,9 @@ def to_batch(out: LLMTranslation, req: TranslateReq) -> TranslationBatch:
 
 Runner = Callable[[list[str], str, dict[str, str], float], subprocess.CompletedProcess]
 
+# prompt_files entry of the cast read before parallel windows (in the call key only when on)
+SPEAKERS_CAST_PROMPT = "text.speakers+parallel_windows_speakers"
+
 _USAGE = re.compile(r"usage limit|limit reached|rate.?limit|\b429\b|quota|overloaded", re.I)
 _AUTH = re.compile(r"not logged in|please run /login|invalid api key|authentication|401", re.I)
 
@@ -572,22 +665,56 @@ class ClaudeCLI:
 
     def speakers(self, system: str, req: SpeakersReq, ctx: RunCtx) -> Attribution:
         """Who says each line. Windows go one after the other: each one sees the characters
-        the previous ones named, so a person keeps one id over the whole video."""
+        the previous ones named, so a person keeps one id over the whole video. With
+        `parallel_windows_speakers` the cast of the whole script is read first and the windows
+        all start from it at the same time (`speakers_at_once`)."""
         n = len(req.lines)
         p = ctx.params
         who: list[str | None] = [None] * n
         sure = [False] * n
         known: list[Character] = []
-        for lo, a, b, hi in boundary_windows(
-            n, int(p.get("window_lines", 300)), int(p.get("context_lines", 15))
-        ):
-            out = self.invoke(system, speakers_prompt(req, known, lo, a, b, hi), LLMSpeakers, ctx)
-            known = merge_speakers(out, req, known, a, b, who, sure)
+        wins = boundary_windows(n, int(p.get("window_lines", 300)), int(p.get("context_lines", 15)))
+        if p.get("parallel_windows_speakers") and wins:
+            known = self.speakers_at_once(system, req, wins, ctx, who, sure)
+        else:
+            for lo, a, b, hi in wins:
+                prompt = speakers_prompt(req, known, lo, a, b, hi)
+                out = self.invoke(system, prompt, LLMSpeakers, ctx)
+                known = merge_speakers(out, req, known, a, b, who, sure)
         first = next((w for w in who if w), known[0].id if known else "P1")
         if not known:
             known = [Character(id=first, who="unnamed")]
         filled = [w or first for w in who]
         return Attribution(characters=known, speaker=filled, sure=sure)
+
+    def speakers_at_once(
+        self, system: str, req: SpeakersReq, wins: list[tuple[int, int, int, int]], ctx: RunCtx,
+        who: list[str | None], sure: list[bool],
+    ) -> list[Character]:  # fmt: skip
+        """One call names the people of the whole script (a short answer); then every window
+        decides its lines from that cast, at the same time. The characters a window adds get
+        ids by name across the windows (`name_new_characters`), and the answers are written in
+        window order as one after the other would. Returns the characters."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        prompt_file = self.manifest.prompt_files[SPEAKERS_CAST_PROMPT]
+        cast_system = (ctx.prompts_dir / prompt_file).read_text(encoding="utf-8")
+        got = self.invoke(cast_system, speakers_cast_prompt(req), LLMCast, ctx)
+        cast: dict[str, Character] = {}
+        for c in got.characters:
+            cast.setdefault(c.id, Character(id=c.id, who=c.who, gender=c.gender, kind=c.kind))
+        known = list(cast.values())
+
+        def one(w: tuple[int, int, int, int]) -> LLMSpeakers:
+            lo, a, b, hi = w
+            return self.invoke(system, speakers_prompt(req, known, lo, a, b, hi), LLMSpeakers, ctx)
+
+        workers = max(1, min(self.manifest.limits.max_concurrency, len(wins)))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            outs = list(pool.map(one, wins))
+        for (_lo, a, b, _hi), out in zip(wins, name_new_characters(outs, known), strict=True):
+            known = merge_speakers(out, req, known, a, b, who, sure)
+        return known
 
     # -- one CLI call
     def build_cmd(self, system: str, schema: dict[str, Any], params: dict[str, Any]) -> list[str]:

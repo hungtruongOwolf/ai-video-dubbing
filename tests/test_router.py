@@ -159,7 +159,7 @@ def test_op_params_apply_to_their_op_only(cfg):
         router = type("R", (), {"profile": type("P", (), {"params": {}})()})()
         overrides = {"claude_cli": {}}
 
-        def _prompt_params(self, m, op):
+        def _prompt_params(self, m, op, params=None):
             return {}
 
     f = _Fake()
@@ -167,3 +167,33 @@ def test_op_params_apply_to_their_op_only(cfg):
     assert params_for(f, m, "mt.translate")["model"] == m.params["model"]
     f.overrides = {"claude_cli": {"model": "opus"}}  # --param claude_cli.model=opus wins
     assert params_for(f, m, "text.speakers")["model"] == "opus"
+
+
+def test_the_speakers_cast_prompt_is_in_the_key_only_when_on(cfg, tmp_path):
+    """The prompt_files entry text.speakers+parallel_windows_speakers: the cast prompt's hash
+    joins the params (the call key) of text.speakers only with that param on, so every key with
+    it off is as before."""
+    from dub.core.ctx import Ctx
+    from dub.core.executor import Executor
+    from dub.core.trace import Tracer
+    from dub.store import Workspace
+
+    m = cfg.providers["claude_cli"]
+    assert "parallel_windows_speakers" not in m.params  # a line in params changes every key
+    ws = Workspace.open(tmp_path / "ws")
+
+    def params(op, overrides=None):
+        cx = Ctx(cfg=cfg, ws=ws, router=Router(cfg, profile="final"),
+                 executor=Executor(cfg, ws.cas), tracer=Tracer(), job_id="t",
+                 log=lambda _m: None, facts={}, params=overrides)  # fmt: skip
+        return cx.params_for(m, op)
+
+    off = params("text.speakers")
+    assert set(off) == {*m.params, *m.op_params["text.speakers"], "prompt_file", "prompt_hash"}
+    assert off["prompt_file"] == m.prompt_files["text.speakers"]
+    on = params("text.speakers", {"claude_cli": {"parallel_windows_speakers": True}})
+    assert on["prompt_hash"] == off["prompt_hash"] and on["prompt_hash+parallel_windows_speakers"]
+    no = params("text.speakers", {"claude_cli": {"parallel_windows_speakers": False}})
+    assert "prompt_hash+parallel_windows_speakers" not in no
+    translate = params("mt.translate", {"claude_cli": {"parallel_windows_speakers": True}})
+    assert not any(k.startswith("prompt_hash+") for k in translate)
