@@ -90,6 +90,13 @@ voice:
   # 0.94-0.98 (CER 0) in one run and at 0.99 in the run before; without a reference 20 of his
   # lines failed the QA gate (2 before).
   self_ref_lid_floor: 0.9
+  # M16: a delivery clip whose line has a clear emotion (emotion2vec, not neutral, >= 0.5)
+  # says sentences of that emotion (langpack self_ref_emotion) instead of the neutral ones.
+  # The neutral ones flattened it; on the drama's 69 lines voiced from such clips the dub's
+  # emotion went 0.247 -> 0.314 (the Chinese clip: 0.344; emotion2vec) at p(vi) 0.98 -> 0.95,
+  # likeness 0.80 -> 0.75; the owner rated "keeps the actor's emotion" 3.73 -> 4.75 (blind,
+  # 14 lines, repeats identical). The speakers' main references stay neutral.
+  self_ref_emotion: true
 
 # Who says each line: the LLM reads the script this many times (concurrently) and each line
 # goes to the character most readings give it; lines the readings disagree on are flagged.

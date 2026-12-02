@@ -47,6 +47,8 @@ class Candidate:
     sim: float | None = None  # similarity to its own speaker's centroid
     gender: str = "unknown"
     failed: list[str] = field(default_factory=list)
+    emotion: str | None = None  # an emotion sentence (Langpack.self_ref_emotion): its class
+    p_emotion: float | None = None  # emotion2vec's probability of that class in the take
 
 
 def check(
@@ -79,6 +81,15 @@ def pick(cands: list[Candidate], keep: int) -> list[int]:
     per speaker on lines of 1.5 s or more, whatever the candidate's own 0.98-1.00)."""
     ok = [i for i, c in enumerate(cands) if not c.failed]
     ok.sort(key=lambda i: (-(cands[i].sim or 0.0), -(cands[i].p_lang or 0.0), i))
+    return sorted(ok[:keep])
+
+
+def pick_emotion(cands: list[Candidate], keep: int) -> list[int]:
+    """Of the emotion sentences that passed, the most in their emotion (emotion2vec). No
+    floor on that probability: in the owner's blind test the emotion references won lines
+    whose own probability was near 0 ("Thần ơi." 5 vs 3, from a sad reference at 0.0)."""
+    ok = [i for i, c in enumerate(cands) if c.emotion and not c.failed]
+    ok.sort(key=lambda i: (-(cands[i].p_emotion or 0.0), -(cands[i].p_lang or 0.0), i))
     return sorted(ok[:keep])
 
 

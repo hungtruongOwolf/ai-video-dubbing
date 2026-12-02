@@ -134,3 +134,22 @@ def test_lines_are_voiced_from_their_self_reference(tmp_path, monkeypatch):
     said = {r["ref"]: " ".join(r["candidates"][i]["text"] for i in r["kept"])
             for r in rows if "ref" in r}  # fmt: skip
     assert all(t == said[k] for _, k, t in lines if k in said)
+
+
+def test_emotion_sentences_win_when_one_passes_and_never_by_the_neutral_rules():
+    from dub.ops.self_ref import pick_emotion
+
+    neutral = [_c(p=0.99, sim=0.7), _c(p=0.995, sim=0.6)]
+    emo = [_c(p=0.99), _c(p=0.985), _c(p=0.999)]
+    for c, pe in zip(emo, (0.2, 0.9, 0.0), strict=True):
+        c.emotion, c.p_emotion = "angry", pe
+    cands = neutral + emo
+    for c in cands:
+        c.failed = check(c, "S2", "male", "vi", 0.98, 0.1)
+    assert pick_emotion(cands, 2) == [2, 3]  # the two most angry, in their order
+    cands[3].failed = ["CER 0.20"]
+    assert pick_emotion(cands, 2) == [2, 4]  # no floor on the emotion (the owner's test)
+    for c in emo:
+        c.failed = ["p(vi) 0.90"]
+    assert pick_emotion(cands, 2) == []  # none passed: the neutral ones are picked next
+    assert pick(cands, 2) == [0, 1]

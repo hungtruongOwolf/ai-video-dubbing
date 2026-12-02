@@ -315,6 +315,10 @@ class VoiceCfg(Cfg):
     # None passed: keep the best that failed only on the language, from this p(lang) up
     # (dub.ops.self_ref.pick_relaxed); 0 = off (the actor's clip as it is)
     self_ref_lid_floor: float = 0.9
+    # A delivery clip whose line has a clear emotion (emotion2vec, not neutral, >= 0.5) says
+    # the langpack's self_ref_emotion sentences of that emotion; the neutral ones flattened it
+    # (M16: owner's blind rating of emotion 3.73 -> 4.75 on 14 lines)
+    self_ref_emotion: bool = True
 
 
 class SpeakersCfg(Cfg):

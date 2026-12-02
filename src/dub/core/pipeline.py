@@ -881,8 +881,28 @@ async def run_job(
                 seen.add(r.audio_key)
                 clips.append(r)
         genders = {c.id: c.gender for c in sheet.cast.speakers}
+        clip_emotion: dict[str, str] = {}
+        if vc.self_ref_emotion and tgt_lp.self_ref_emotion and line_emotion:
+            main_keys = {r.audio_key for r in refs.refs}
+            for r in clips:
+                if r.audio_key in main_keys or r.unit_id not in line_emotion:
+                    continue
+                lab, p = emotion_ops.top(line_emotion[r.unit_id][1], emotion_labels)
+                if lab in tgt_lp.self_ref_emotion and p >= emotion_ops.CLEAR_P:
+                    clip_emotion[r.audio_key] = lab
         self_task = asyncio.create_task(
-            _self_refs(cx, refs, clips, tgt_lp, spec.tgt_lang, lid_ok(), genders, log)
+            _self_refs(
+                cx,
+                refs,
+                clips,
+                tgt_lp,
+                spec.tgt_lang,
+                lid_ok(),
+                genders,
+                log,
+                clip_emotion,
+                emotion_labels,
+            )  # fmt: skip
         )
 
     async def self_refs_ready() -> None:
@@ -2559,6 +2579,8 @@ async def _self_refs(
     lid: bool,
     genders: dict[str, str],
     log: Callable[[str], None],
+    clip_emotion: dict[str, str] | None = None,
+    emotion_labels: list[str] | None = None,
 ) -> SelfRefs:
     """A reference in the target language for each clip a line is voiced from (the speakers'
     references first, then the delivery clips of M12), in the actor's own cloned voice
@@ -2643,15 +2665,37 @@ async def _self_refs(
         c16s[(j, k)] = c16
         return c
 
-    sentences = lp.self_ref
-    n = len(sentences)
-    flat = await asyncio.gather(*(candidate(r, j, k, t) for j, r in enumerate(clips)
-                                  for k, t in enumerate(sentences)))  # fmt: skip
-    cands = [list(flat[j * n : (j + 1) * n]) for j in range(len(clips))]
+    # each clip says the neutral sentences; a delivery clip in a clear emotion (M16) also says
+    # that emotion's, after them (the neutral takes keep their cache keys)
+    clip_emotion = clip_emotion or {}
+    said: list[list[tuple[str, str | None]]] = []
+    for r in clips:
+        lab = clip_emotion.get(r.audio_key)
+        extra = [(t, lab) for t in lp.self_ref_emotion.get(lab, [])] if lab else []
+        said.append([(t, None) for t in lp.self_ref] + extra)
+    order = [(j, k) for j in range(len(clips)) for k in range(len(said[j]))]
+    flat = await asyncio.gather(*(candidate(clips[j], j, k, said[j][k][0]) for j, k in order))
+    cands: list[list[selfref_ops.Candidate]] = [[] for _ in clips]
+    for (j, k), c in zip(order, flat, strict=True):
+        c.emotion = said[j][k][1]
+        cands[j].append(c)
+    emo_jk = [(j, k) for j, k in order if said[j][k][1]]
+    if emo_jk and emotion_labels:
+        try:
+            res: Emotions = await cx.call(
+                "audio.emotion", EmotionReq(items=[(c16s[jk].audio_key, 0, 0) for jk in emo_jk]),
+                subject="self-ref",
+            )  # fmt: skip
+            labels = res.labels or emotion_labels
+            for (j, k), sc in zip(emo_jk, res.scores, strict=True):
+                lab = said[j][k][1]
+                if sc and lab in labels:
+                    cands[j][k].p_emotion = round(sc[labels.index(lab)], 4)
+        except (RoutingError, ProviderError) as e:
+            log(f"      self-references: emotion of the takes not measured ({str(e)[:120]})")
 
     # gender: every candidate in one call of the voice classifier (one span each)
     if any(genders.get(r.speaker) in selfref_ops.GENDERS for r in clips):
-        order = [(j, k) for j in range(len(clips)) for k in range(n)]
         try:
             whole: JoinRes = await cx.local(
                 "audio.join", selfref_ops.join,
@@ -2679,10 +2723,16 @@ async def _self_refs(
             c.failed = selfref_ops.check(c, ref.speaker, genders.get(ref.speaker, "unknown"),
                                          tgt, vc.self_ref_lid_min, vc.self_ref_cer_max,
                                          vc.self_ref_margin_min)  # fmt: skip
-        kept = selfref_ops.pick(cs, vc.self_ref_keep)
+        neutral = [c if not c.emotion else dataclasses.replace(c, failed=["emotion"])
+                   for c in cs]  # fmt: skip
+        kept = selfref_ops.pick_emotion(cs, vc.self_ref_keep)
+        in_emotion = bool(kept)
+        if not kept:
+            kept = selfref_ops.pick(neutral, vc.self_ref_keep)
         relaxed = False
         if not kept and vc.self_ref_lid_floor:
-            kept = selfref_ops.pick_relaxed(cs, vc.self_ref_keep, tgt, vc.self_ref_lid_floor)
+            kept = selfref_ops.pick_relaxed(neutral, vc.self_ref_keep, tgt,
+                                            vc.self_ref_lid_floor)  # fmt: skip
             relaxed = bool(kept)
         main = ref.audio_key in main_keys
         row: dict[str, Any] = {
@@ -2692,6 +2742,8 @@ async def _self_refs(
         }  # fmt: skip
         if relaxed:
             row["relaxed"] = True
+        if in_emotion:
+            row["emotion"] = cs[kept[0]].emotion
         if kept:
             joined: JoinRes = await cx.local(
                 "audio.join", selfref_ops.join,
@@ -2737,8 +2789,10 @@ async def _self_refs(
             log(f"      voice {spk}: no {tgt} reference ({why}): its clip as it is")
     deliv = [r for r in rows if r["kind"] == "delivery"]
     if deliv:
+        emo = Counter(r["emotion"] for r in deliv if r.get("emotion"))
+        said_emo = f" ({sum(emo.values())} in their emotion: {dict(emo)})" if emo else ""
         log(f"      delivery clips: {sum('ref' in r for r in deliv)} of {len(deliv)} with a "
-            f"{tgt} reference, the rest voiced as their speaker's")  # fmt: skip
+            f"{tgt} reference{said_emo}, the rest voiced as their speaker's")  # fmt: skip
     return SelfRefs(by_key, rows)
 
 
@@ -2756,6 +2810,7 @@ def _self_ref_metrics(sr: SelfRefs) -> dict[str, Any]:
             "built": sum("ref" in r for r in rows),
             "fallback": sum("fallback" in r for r in rows),
             "relaxed": sum(bool(r.get("relaxed")) for r in rows),
+            "in_emotion": dict(Counter(r["emotion"] for r in rows if r.get("emotion"))),
             "candidates_passed": round(sum(not c["failed"] for c in tried) / len(tried), 3),
         }
         langs = [c["p_lang"] for c in kept if c["p_lang"] is not None]

@@ -20,6 +20,7 @@ import math
 
 SKIP_LABELS = ("other", "unknown")  # never a line's top emotion
 MIN_LINES = 3  # a speaker with fewer lines has no mean to centre on
+CLEAR_P = 0.5  # a line's emotion is clear: a class other than neutral at this or more
 
 
 def _unit(v: list[float]) -> list[float]:
@@ -75,7 +76,7 @@ def top(scores: list[float], labels: list[str]) -> tuple[str, float]:
 def agreement(
     rows: list[tuple[str, str, list[float], list[float], list[float], list[float]]],
     labels: list[str],
-    min_p: float = 0.5,
+    min_p: float = CLEAR_P,
 ) -> dict[str, float]:
     """rows: (line id, speaker, source vector, dub vector, source scores, dub scores).
 
