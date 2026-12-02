@@ -812,6 +812,12 @@ async def run_job(
             return predict(text)
         return linear(text)
 
+    # each line's own half of the silence after it (60 ms kept), for timing.comfort (M16)
+    after_room = {
+        a.id: max(0, (b.start_ms - a.end_ms) // 2 - 60)
+        for a, b in zip(units, units[1:], strict=False)
+    }
+
     def exact_len(u: Unit, pred: int, text: str | None) -> int:
         """The length asked of an exact engine: exact_target_ms, and never longer than the
         line can run (its room). M15: short lines planned at 1.6x their linear length in slots
@@ -821,6 +827,11 @@ async def run_job(
         if t.comfort and tgt_lp.comfort_units_per_s and text:
             n = count_units(text, tgt_lp.speech_unit)
             comfort = round(n / (tgt_lp.comfort_units_per_s * pace_of(u)) * 1000)
+            # only into the silence after the line (its own half): taken before it, the line
+            # started 200 ms ahead of its actor (eval en-address, onset p95 120 -> 200 ms)
+            after = after_room.get(u.id)
+            if after is not None:
+                comfort = min(comfort, u.slot_ms + after)
         return exact_target_ms(u.slot_ms, pred, t.safe_ratio, floor_ref(text) if text else None,
                                t.min_rate, rooms.get(u.id), comfort)  # fmt: skip
 
