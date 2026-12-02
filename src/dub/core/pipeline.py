@@ -2680,12 +2680,18 @@ async def _self_refs(
                                          tgt, vc.self_ref_lid_min, vc.self_ref_cer_max,
                                          vc.self_ref_margin_min)  # fmt: skip
         kept = selfref_ops.pick(cs, vc.self_ref_keep)
+        relaxed = False
+        if not kept and vc.self_ref_lid_floor:
+            kept = selfref_ops.pick_relaxed(cs, vc.self_ref_keep, tgt, vc.self_ref_lid_floor)
+            relaxed = bool(kept)
         main = ref.audio_key in main_keys
         row: dict[str, Any] = {
             "speaker": ref.speaker, "kind": "reference" if main else "delivery",
             "clip": ref.audio_key, "unit_id": ref.unit_id, "seconds": ref.seconds,
             "candidates": [dataclasses.asdict(c) for c in cs], "kept": kept,
         }  # fmt: skip
+        if relaxed:
+            row["relaxed"] = True
         if kept:
             joined: JoinRes = await cx.local(
                 "audio.join", selfref_ops.join,
@@ -2721,8 +2727,11 @@ async def _self_refs(
                 + f"CER {cs[i]['cer']:.2f}"
                 for i in row["kept"]
             )
+            relax = ""
+            if row.get("relaxed"):
+                relax = f", none at p({tgt}) {vc.self_ref_lid_min}: the best"
             log(f"      voice {spk}: {tgt} reference from {len(row['kept'])} of {len(cs)} "
-                f"sentences ({got}), {row['ref_seconds']:.1f} s")  # fmt: skip
+                f"sentences ({got}{relax}), {row['ref_seconds']:.1f} s")  # fmt: skip
         else:
             why = "; ".join(sorted({w for c in cs for w in c["failed"]}))[:160]
             log(f"      voice {spk}: no {tgt} reference ({why}): its clip as it is")
@@ -2746,6 +2755,7 @@ def _self_ref_metrics(sr: SelfRefs) -> dict[str, Any]:
             "clips": len(rows),
             "built": sum("ref" in r for r in rows),
             "fallback": sum("fallback" in r for r in rows),
+            "relaxed": sum(bool(r.get("relaxed")) for r in rows),
             "candidates_passed": round(sum(not c["failed"] for c in tried) / len(tried), 3),
         }
         langs = [c["p_lang"] for c in kept if c["p_lang"] is not None]

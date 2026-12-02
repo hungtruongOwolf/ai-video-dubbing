@@ -312,6 +312,9 @@ class VoiceCfg(Cfg):
     self_ref_cer_max: float = 0.1
     self_ref_margin_min: float = 0.02
     self_ref_keep: int = 2
+    # None passed: keep the best that failed only on the language, from this p(lang) up
+    # (dub.ops.self_ref.pick_relaxed); 0 = off (the actor's clip as it is)
+    self_ref_lid_floor: float = 0.9
 
 
 class SpeakersCfg(Cfg):

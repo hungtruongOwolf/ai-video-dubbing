@@ -8,7 +8,7 @@ import numpy as np
 
 from dub.contracts.v1 import JoinReq
 from dub.ops.audio_io import read_wav, write_wav
-from dub.ops.self_ref import Candidate, check, join, pick
+from dub.ops.self_ref import Candidate, check, join, pick, pick_relaxed
 from tests.conftest import requires_ffmpeg
 
 
@@ -51,6 +51,21 @@ def test_the_passing_candidates_closest_to_the_actor_are_joined_in_their_order()
     for c in cands:
         c.failed = ["CER 0.30"]
     assert pick(cands, 2) == []
+
+
+def test_none_passing_keeps_the_most_vietnamese_that_failed_only_on_the_language():
+    # the drama's lead, 2026-12-02: all eight at p(vi) 0.94-0.98, CER 0 -> no reference, and
+    # 20 of his lines failed the QA gate cloned from the Chinese clip
+    ps = [0.978, 0.9434, 0.9697, 0.9785, 0.0]
+    cands = [_c(p=p) for p in ps]
+    for c in cands:
+        c.failed = check(c, "S2", "male", "vi", 0.98, 0.1)
+    cands[1].failed.append("CER 0.11")  # failed on its words too: never kept
+    assert pick(cands, 2) == []
+    assert pick_relaxed(cands, 2, "vi", 0.9) == [0, 3]  # the two most Vietnamese, in order
+    assert pick_relaxed(cands, 2, "vi", 0.99) == []  # none above the floor
+    cands[3].failed.append("closer to S7")
+    assert pick_relaxed(cands, 2, "vi", 0.9) == [0, 2]
 
 
 def test_clips_are_joined_with_a_gap_and_their_spans_returned(tmp_path):

@@ -82,6 +82,20 @@ def pick(cands: list[Candidate], keep: int) -> list[int]:
     return sorted(ok[:keep])
 
 
+def pick_relaxed(cands: list[Candidate], keep: int, lang: str, lid_floor: float) -> list[int]:
+    """When none passed: those that failed only on the language, at lid_floor or more, the
+    most `lang` first. On the 38-minute drama (2026-12-02) the lead's eight candidates came
+    out at p(vi) 0.94-0.98 with CER 0, all under 0.98; with no reference his lines were cloned
+    from the Chinese clip and 20 of them failed the QA gate (2 in the run before, whose
+    candidates had passed at 0.99)."""
+    tag = f"p({lang})"
+    ok = [i for i, c in enumerate(cands)
+          if c.failed and all(w.startswith(tag) for w in c.failed)
+          and c.p_lang is not None and c.p_lang >= lid_floor]  # fmt: skip
+    ok.sort(key=lambda i: (-(cands[i].p_lang or 0.0), -(cands[i].sim or 0.0), i))
+    return sorted(ok[:keep])
+
+
 def join(req: JoinReq, cas: CAS) -> JoinRes:
     """Clips joined with `gap_ms` of silence between them (mono, at the first clip's rate);
     the span of each clip in the result."""

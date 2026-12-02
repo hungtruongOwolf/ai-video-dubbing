@@ -85,6 +85,11 @@ voice:
   self_ref_cer_max: 0.1
   self_ref_margin_min: 0.02    # ...closer to its own speaker than to the next by this (ECAPA cos)
   self_ref_keep: 2
+  # No candidate passed: the best two that failed only on the language, from p(vi) 0.9 up,
+  # rather than the actor's Chinese clip. 2026-12-02: the lead's candidates came out at
+  # 0.94-0.98 (CER 0) in one run and at 0.99 in the run before; without a reference 20 of his
+  # lines failed the QA gate (2 before).
+  self_ref_lid_floor: 0.9
 
 # Who says each line: the LLM reads the script this many times (concurrently) and each line
 # goes to the character most readings give it; lines the readings disagree on are flagged.
