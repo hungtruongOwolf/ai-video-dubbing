@@ -2861,6 +2861,8 @@ async def _self_refs(
     references first, then the delivery clips of M12), in the actor's own cloned voice
     (dub.ops.self_ref, docs/accent-references.md): the langpack's `self_ref` sentences voiced
     from the clip, checked (language, CER, closest speaker, gender as cast), the best joined.
+    With voice.self_ref_rounds N, a clip's sentences of each group (the neutral ones, each
+    emotion's) are voiced N at a time, and no more once self_ref_keep of the group pass.
 
     When no sentence passes, a speaker's clip is used as it is (its shortest clean clip
     instead, on the drama: S10 heard closest to itself on 12% of its lines, 56% before) and a
@@ -2950,46 +2952,92 @@ async def _self_refs(
                       - {None})  # fmt: skip
         extra = [(t, lab) for lab in labs for t in lp.self_ref_emotion.get(lab, [])]
         said.append([(t, None) for t in lp.self_ref] + extra)
-    order = [(j, k) for j in range(len(clips)) for k in range(len(said[j]))]
-    flat = await asyncio.gather(*(candidate(clips[j], j, k, said[j][k][0]) for j, k in order))
-    cands: list[list[selfref_ops.Candidate]] = [[] for _ in clips]
-    for (j, k), c in zip(order, flat, strict=True):
-        c.emotion = said[j][k][1]
-        cands[j].append(c)
-    emo_jk = [(j, k) for j, k in order if said[j][k][1]]
-    if emo_jk and emotion_labels:
-        try:
-            res: Emotions = await cx.call(
-                "audio.emotion", EmotionReq(items=[(c16s[jk].audio_key, 0, 0) for jk in emo_jk]),
-                subject="self-ref",
-            )  # fmt: skip
-            labels = res.labels or emotion_labels
-            for (j, k), sc in zip(emo_jk, res.scores, strict=True):
-                lab = said[j][k][1]
-                if sc and lab in labels:
-                    cands[j][k].p_emotion = round(sc[labels.index(lab)], 4)
-        except (RoutingError, ProviderError) as e:
-            log(f"      self-references: emotion of the takes not measured ({str(e)[:120]})")
+    # a clip's sentence groups, as indexes into said[j]: the neutral ones, then each emotion's
+    groups: list[list[list[int]]] = []
+    for s in said:
+        by_lab: dict[str | None, list[int]] = {}
+        for k, (_, lab) in enumerate(s):
+            by_lab.setdefault(lab, []).append(k)
+        groups.append(list(by_lab.values()))
+    step = max(0, vc.self_ref_rounds)
+    voiced: dict[tuple[int, int], selfref_ops.Candidate] = {}
+    sexed = any(genders.get(r.speaker) in selfref_ops.GENDERS for r in clips)
+    unchecked: set[str] = set()  # checks a round could not make (logged once)
 
-    # gender: every candidate in one call of the voice classifier (one span each)
-    if any(genders.get(r.speaker) in selfref_ops.GENDERS for r in clips):
-        try:
-            whole: JoinRes = await cx.local(
-                "audio.join", selfref_ops.join,
-                JoinReq(audio_keys=[c16s[jk].audio_key for jk in order]), JoinRes,
-                subject="self-ref",
+    def unchecked_once(what: str, e: Exception) -> None:
+        if what not in unchecked:
+            unchecked.add(what)
+            log(f"      self-references: {what} ({str(e)[:120]})")
+
+    def next_of(j: int, ks: list[int]) -> list[int]:
+        """The sentences of a clip's group voiced next: all at once (self_ref_rounds 0), else
+        the next `step` of them until self_ref_keep of the group pass."""
+        left = [k for k in ks if (j, k) not in voiced]
+        if not step:
+            return left
+        passed = sum(1 for k in ks if (j, k) in voiced and not voiced[(j, k)].failed)
+        return [] if passed >= vc.self_ref_keep else left[:step]
+
+    async def voice_round(order: list[tuple[int, int]]) -> None:
+        """Voice these (clip, sentence) candidates and check them: emotion and gender in one
+        call each for the whole round."""
+        flat = await asyncio.gather(*(candidate(clips[j], j, k, said[j][k][0]) for j, k in order))
+        for (j, k), c in zip(order, flat, strict=True):
+            c.emotion = said[j][k][1]
+            voiced[(j, k)] = c
+        emo_jk = [(j, k) for j, k in order if said[j][k][1]]
+        if emo_jk and emotion_labels:
+            try:
+                res: Emotions = await cx.call(
+                    "audio.emotion",
+                    EmotionReq(items=[(c16s[jk].audio_key, 0, 0) for jk in emo_jk]),
+                    subject="self-ref",
+                )  # fmt: skip
+                labels = res.labels or emotion_labels
+                for jk, sc in zip(emo_jk, res.scores, strict=True):
+                    lab = said[jk[0]][jk[1]][1]
+                    if sc and lab in labels:
+                        voiced[jk].p_emotion = round(sc[labels.index(lab)], 4)
+            except (RoutingError, ProviderError) as e:
+                unchecked_once("emotion of the takes not measured", e)
+
+        # gender: every candidate of the round in one call of the voice classifier (a span each)
+        if sexed:
+            try:
+                whole: JoinRes = await cx.local(
+                    "audio.join", selfref_ops.join,
+                    JoinReq(audio_keys=[c16s[jk].audio_key for jk in order]), JoinRes,
+                    subject="self-ref",
+                )  # fmt: skip
+                prof: VoiceProfiles = await cx.call(
+                    "audio.voice_profile",
+                    VoiceProfileReq(audio_key=whole.audio_key, spans=whole.spans,
+                                    speakers=[str(i) for i in range(len(order))]),
+                    subject="self-ref",
+                )  # fmt: skip
+                for voice in prof.voices:
+                    voiced[order[int(voice.speaker)]].gender = voice.gender
+            except (RoutingError, ProviderError) as e:
+                unchecked_once("gender not checked", e)
+        for j, k in order:
+            spk = clips[j].speaker
+            voiced[(j, k)].failed = selfref_ops.check(
+                voiced[(j, k)], spk, genders.get(spk, "unknown"), tgt, vc.self_ref_lid_min,
+                vc.self_ref_cer_max, vc.self_ref_margin_min,
             )  # fmt: skip
-            prof: VoiceProfiles = await cx.call(
-                "audio.voice_profile",
-                VoiceProfileReq(audio_key=whole.audio_key, spans=whole.spans,
-                                speakers=[str(i) for i in range(len(order))]),
-                subject="self-ref",
-            )  # fmt: skip
-            for voice in prof.voices:
-                j, k = order[int(voice.speaker)]
-                cands[j][k].gender = voice.gender
-        except (RoutingError, ProviderError) as e:
-            log(f"      self-references: gender not checked ({str(e)[:120]})")
+
+    # all the candidates in one round (self_ref_rounds 0); else rounds of `step` sentences of
+    # each group still short of self_ref_keep passing
+    rounds = 0
+    while order := [(j, k) for j, gs in enumerate(groups) for ks in gs for k in next_of(j, ks)]:
+        await voice_round(order)
+        rounds += 1
+    # a clip's candidates are the sentences voiced, in their order: `kept` indexes this list
+    cands = [[voiced[(j, k)] for k in range(len(s)) if (j, k) in voiced]
+             for j, s in enumerate(said)]  # fmt: skip
+    if step:
+        log(f"      self-references: {len(voiced)} of {sum(map(len, said))} sentences voiced "
+            f"({rounds} round{'s' * (rounds > 1)} of up to {step} per clip and group)")  # fmt: skip
 
     by_key: dict[str, VoiceRef] = {}
     by_emotion: dict[tuple[str, str], VoiceRef] = {}
@@ -2997,10 +3045,6 @@ async def _self_refs(
     main_keys = {r.audio_key for r in refs.refs}
     for j, ref in enumerate(clips):
         cs = cands[j]
-        for c in cs:
-            c.failed = selfref_ops.check(c, ref.speaker, genders.get(ref.speaker, "unknown"),
-                                         tgt, vc.self_ref_lid_min, vc.self_ref_cer_max,
-                                         vc.self_ref_margin_min)  # fmt: skip
         neutral = [c if not c.emotion else dataclasses.replace(c, failed=["emotion"])
                    for c in cs]  # fmt: skip
         own = clip_emotion.get(ref.audio_key)

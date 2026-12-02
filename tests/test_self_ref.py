@@ -165,3 +165,109 @@ def test_a_clip_can_hold_references_in_several_emotions():
     assert pick_emotion(cands, 2, "sad") == [0, 1]
     assert pick_emotion(cands, 1, "happy") == [3]
     assert pick_emotion(cands, 2, "angry") == []
+
+
+def _self_refs_run(cfg, tmp_path, monkeypatch, rounds: int, fails: set[str], name: str):
+    """dub.core.pipeline._self_refs on the fake engines: S1's reference clip and a delivery
+    clip of S1 heard angry; the candidates whose sentence is in `fails` fail their checks.
+    Returns the result, the (clip, unit id) pairs the TTS voiced, the calls and the log."""
+    import asyncio
+
+    from dub.contracts.v1 import RefBank, VoiceRef
+    from dub.core.ctx import Ctx
+    from dub.core.executor import Executor
+    from dub.core.pipeline import _self_refs, with_settings
+    from dub.core.router import Router
+    from dub.core.trace import Tracer
+    from dub.ops import self_ref
+    from dub.pod.server import overrides_for
+    from dub.providers.fake import FakeEmotion, FakeTTS
+    from dub.store import Workspace
+
+    voiced: list[tuple[str, str]] = []
+    real = FakeTTS.op_tts_synthesize
+
+    def synth(self, req, ctx):
+        voiced.append((req.voice_key, req.unit_id))
+        return real(self, req, ctx)
+
+    monkeypatch.setattr(FakeTTS, "op_tts_synthesize", synth)
+    monkeypatch.setattr(self_ref, "check", lambda c, *a: ["CER 0.50"] if c.text in fails else [])
+    c = with_settings(cfg, {"voice.self_ref_rounds": rounds, "voice.self_ref_keep": 2})
+    ws = Workspace.open(tmp_path / name)
+    clips = []
+    for i, uid in enumerate((None, "u7")):
+        p = tmp_path / f"{name}-{i}.wav"
+        write_wav(p, np.full(24000, 0.05 * (i + 1), dtype=np.float32), 24000)
+        clips.append(VoiceRef(speaker="S1", audio_key=ws.cas.put_file(p), text="ni hao",
+                              seconds=1.0, unit_id=uid))  # fmt: skip
+    log: list[str] = []
+    cx = Ctx(
+        cfg=c, ws=ws, executor=Executor(c, ws.cas), tracer=Tracer(), job_id=name,
+        router=Router(c, overrides=overrides_for(c, ["tts.synthesize=fake_tts_exact"], True)),
+        facts={"src_lang": "zh", "tgt_lang": "vi"}, log=log.append,
+    )  # fmt: skip
+    res = asyncio.run(_self_refs(
+        cx, RefBank(refs=[clips[0]]), clips, c.langpack("vi"), "vi", False, {"S1": "male"},
+        log.append, {clips[1].audio_key: "angry"}, FakeEmotion.LABELS, {},
+    ))  # fmt: skip
+    keys = [r.audio_key for r in clips]
+    return res, [(keys.index(k), u) for k, u in voiced], [s.op for s in cx.stats], log
+
+
+def test_self_ref_rounds_0_voices_every_sentence_at_once(cfg, tmp_path, monkeypatch):
+    res, voiced, ops, _ = _self_refs_run(cfg, tmp_path, monkeypatch, 0, set(), "all")
+    assert sorted(voiced) == sorted([(0, f"self-ref-S1-{k}") for k in range(8)]
+                                    + [(1, f"self-ref-S1-{k}") for k in range(16)])  # fmt: skip
+    assert [len(r["candidates"]) for r in res.rows] == [8, 16]
+    # the emotion and the gender of every take in one call each, as before the rounds
+    assert ops.count("audio.emotion") == 1 and ops.count("audio.voice_profile") == 1
+    assert res.rows[0]["kept"] == [0, 1] and res.rows[1]["emotion"] == "angry"
+
+
+def test_self_ref_rounds_stop_a_group_once_enough_of_it_pass(cfg, tmp_path, monkeypatch):
+    res, voiced, ops, log = _self_refs_run(cfg, tmp_path, monkeypatch, 4, set(), "r4")
+    # the first four of each group: neutral k 0-3, the delivery clip's angry ones k 8-11
+    want = [(0, k) for k in range(4)] + [(1, k) for k in (0, 1, 2, 3, 8, 9, 10, 11)]
+    assert sorted(voiced) == sorted((j, f"self-ref-S1-{k}") for j, k in want)
+    assert ops.count("audio.emotion") == 1 and ops.count("audio.voice_profile") == 1
+    assert "12 of 24 sentences voiced (1 round of" in " ".join(log)
+    ref, deliv = res.rows
+    assert len(ref["candidates"]) == 4 and len(deliv["candidates"]) == 8
+    assert ref["kept"] == [0, 1] and deliv["emotion"] == "angry"
+    assert all(deliv["candidates"][i]["emotion"] == "angry" for i in deliv["kept"])
+
+
+def test_self_ref_rounds_go_on_while_too_few_pass_and_kept_points_at_the_voiced(
+    cfg, tmp_path, monkeypatch
+):
+    lp = cfg.langpack("vi")
+    angry = lp.self_ref_emotion["angry"]
+    # one of the first four angry sentences passes: that group goes on; the neutral ones stop
+    res, voiced, ops, log = _self_refs_run(cfg, tmp_path, monkeypatch, 4, set(angry[:3]), "on")
+    assert sorted(u for j, u in voiced if j == 1) == sorted(
+        f"self-ref-S1-{k}" for k in (0, 1, 2, 3, *range(8, 16))
+    )
+    assert sorted(u for j, u in voiced if j == 0) == [f"self-ref-S1-{k}" for k in range(4)]
+    assert ops.count("audio.emotion") == 2 and ops.count("audio.voice_profile") == 2
+    assert "16 of 24 sentences voiced (2 rounds of" in " ".join(log)
+    deliv = res.rows[1]
+    cs = deliv["candidates"]  # neutral k 0-3, then angry k 8-15: k 8 is index 4
+    assert [c["text"] for c in cs] == lp.self_ref[:4] + angry
+    assert deliv["emotion"] == "angry" and len(deliv["kept"]) == 2
+    texts = [cs[i]["text"] for i in deliv["kept"]]
+    assert set(texts) <= set(angry[3:]) and all(not cs[i]["failed"] for i in deliv["kept"])
+    assert res.by_key[deliv["clip"]].text == " ".join(texts)
+
+
+def test_self_ref_rounds_that_voice_every_sentence_give_what_one_round_gives(
+    cfg, tmp_path, monkeypatch
+):
+    lp = cfg.langpack("vi")
+    # one sentence of each group passes: every round goes on to the last sentence
+    fails = set(lp.self_ref[1:]) | set(lp.self_ref_emotion["angry"][:-1])
+    one, _, _, _ = _self_refs_run(cfg, tmp_path, monkeypatch, 0, fails, "one")
+    rounds, voiced, _, _ = _self_refs_run(cfg, tmp_path, monkeypatch, 4, fails, "rounds")
+    assert len(voiced) == 24
+    assert rounds.rows == one.rows and rounds.by_key == one.by_key
+    assert rounds.by_emotion == one.by_emotion

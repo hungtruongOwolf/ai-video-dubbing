@@ -103,6 +103,12 @@ voice:
   # 0.94-0.98 (CER 0) in one run and at 0.99 in the run before; without a reference 20 of his
   # lines failed the QA gate (2 before).
   self_ref_lid_floor: 0.9
+  # Candidates in rounds of N sentences per clip and sentence group (the neutral ones, each
+  # emotion's): a group stops once self_ref_keep of it pass, else the next N are voiced.
+  # 0 = all at once. On the drama this stage made 1096 of the job's 2021 TTS calls, with 36.5%
+  # (references) and 52.3% (delivery clips) of candidates passing. To be measured: TTS calls
+  # saved against the references it keeps (fewer candidates to choose the closest from).
+  self_ref_rounds: 0
   # M16: a delivery clip whose line has a clear emotion (emotion2vec, not neutral, >= 0.5)
   # says sentences of that emotion (langpack self_ref_emotion) instead of the neutral ones.
   # The neutral ones flattened it; on the drama's 69 lines voiced from such clips the dub's
