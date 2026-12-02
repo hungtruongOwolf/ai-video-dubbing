@@ -200,3 +200,26 @@ their emotion: 9 happy, 5 angry, 4 sad, 1 fearful; 84 lines voiced from them):
 tolerance; better: qa_failed (es-spontaneous 2 -> 1, zh-short-drama 6 -> 5), zh-interview CER
 p95 0.193 -> 0.174, likeness (zh-drama 0.788 -> 0.815, zh-short-drama 0.747 -> 0.788),
 tempo over 1.1 (ja 3 -> 2, short drama 1 -> 0), short drama overflow 6 -> 4. Baseline saved.
+
+## Emotion references in the line's own emotion (experiment)
+
+With the delivery clips' emotion references, 50 of the drama's 136 clear-emotion lines are
+voiced in their emotion; 39 still come from a neutral delivery clip, 37 from the speaker's
+(neutral) main reference, 10 from a clip in another emotion. `experiments/emo_line.py`: those
+84 lines with the same clip saying the sentences of the LINE's emotion (one reference per
+(clip, emotion): 44 needed, 38 built; 74 lines changed), against what the dub uses now:
+
+| | now | line's emotion |
+|---|---|---|
+| p(source emotion) | 0.131 | **0.256** |
+| same top emotion | 0.11 | **0.26** |
+| emotion_cos | 0.098 | 0.116 |
+| pitch range follows the source (corr.) | 0.07 | **0.30** |
+| pitch spread, dub / source | 0.54 | **0.74** |
+| p(vi) | 0.881 | 0.886 |
+| CER | 0.038 | 0.040 |
+| likeness | 0.773 | 0.751 |
+
+From delivery clips (43 lines) p(source emotion) 0.067 -> 0.231; from main references (31)
+0.178 -> 0.294. No cost in accent or words this time; likeness -0.02. Blind kit for the owner:
+`nghe-cam-xuc-2` (14 of the 74 lines, key dub-workspace/kits/cam-xuc-2.key.json). Pending.
