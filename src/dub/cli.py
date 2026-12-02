@@ -209,6 +209,14 @@ def build_parser() -> argparse.ArgumentParser:
                     help="store this run as the baseline (on a version you trust)")  # fmt: skip
     ev.add_argument("--cases", default="", help="comma-separated case names (default: all)")
     ev.add_argument("--parallel", type=int, default=3, help="cases dubbed at once")
+    ev.add_argument(
+        "--param",
+        action="append",
+        default=[],
+        metavar="PROVIDER.KEY=VALUE",
+        help="a setting for every case, to compare against the baseline, e.g. "
+        "omnivoice.num_step=32 (the job folders keep their names: last.json is overwritten)",
+    )
     _common(ev)
 
     xp = sub.add_parser(
@@ -683,7 +691,7 @@ def cmd_eval(a) -> int:
             print(f"[{case.name}] {msg}", flush=True)
 
         opts = RunOptions(video=file, tgt=case.to, src=case.src, profile="final", remote=True,
-                          config_dir=a.config_dir)  # fmt: skip
+                          config_dir=a.config_dir, params=list(a.param))  # fmt: skip
         out = run_video(opts, ws, log=log)
         print(f"[{case.name}] done: {out.job_dir.name}", flush=True)
         return out.job_dir
