@@ -296,7 +296,11 @@ class DubServer:
             # Never idle out while a job runs or while the first boot is still installing envs
             # and downloading weights (that can take longer than the idle limit).
             installing = self.envs.started and not self.envs.settled.is_set()
-            if self.jobs.running() or installing or self._workers_busy() or self._heartbeat_busy():
+            # a clean-up (gc, forget) counts too: a sweep of a big CAS on the network volume ran
+            # past the idle limit and the pod terminated itself in the middle of it (M19)
+            cleaning = self.gc_state.get("status") == "running"
+            if (self.jobs.running() or installing or cleaning or self._workers_busy()
+                    or self._heartbeat_busy()):  # fmt: skip
                 self.touch()
                 continue
             if time.time() - self.last_activity > self.idle_s:
