@@ -769,7 +769,9 @@ async def run_job(
         # usual voice, the safe one when a take failed the QA gate
         ref = (line_refs.get(u.id) if take == 0 else None) or refs.for_speaker(u.speaker)
         if ref is not None and m.caps.ref_accent:  # a reference in the target language
-            ref = self_refs.by_key.get(ref.audio_key, ref)
+            lab = line_label.get(u.id)  # M16: in the line's own emotion when it has a clear one
+            ref = (self_refs.by_emotion.get((ref.audio_key, lab)) if lab else None) or (
+                self_refs.by_key.get(ref.audio_key, ref))  # fmt: skip
         exact = m.caps.duration_control == "exact"
         return SynthReq(
             unit_id=u.id,
@@ -814,8 +816,12 @@ async def run_job(
         line can run (its room). M15: short lines planned at 1.6x their linear length in slots
         of 0.2-0.7 s came out longer than their room and were then sped up by up to 1.41x (23
         of 168 short lines over 1.1x); the engine reads them faster itself instead."""
+        comfort = None
+        if t.comfort and tgt_lp.comfort_units_per_s and text:
+            n = count_units(text, tgt_lp.speech_unit)
+            comfort = round(n / (tgt_lp.comfort_units_per_s * pace_of(u)) * 1000)
         return exact_target_ms(u.slot_ms, pred, t.safe_ratio, floor_ref(text) if text else None,
-                               t.min_rate, rooms.get(u.id))  # fmt: skip
+                               t.min_rate, rooms.get(u.id), comfort)  # fmt: skip
 
     def planned_fit(u: Unit, pred: int, prev, nxt, text: str | None = None) -> Fit:
         """The fit of an exact-duration take, known before synthesis: its length is planned."""
@@ -872,6 +878,7 @@ async def run_job(
     # voicing waits for it.
     self_refs = SelfRefs({}, [])
     self_task: asyncio.Task | None = None
+    line_label: dict[str, str] = {}  # line -> its clear emotion, for its reference (M16)
     if vc.self_ref and not spec.subs_only:
         used = {r.speaker for r in refs.refs if any(u.speaker == r.speaker for u in voiced)}
         clips = [r for r in refs.refs if r.speaker in used]
@@ -890,6 +897,16 @@ async def run_job(
                 lab, p = emotion_ops.top(line_emotion[r.unit_id][1], emotion_labels)
                 if lab in tgt_lp.self_ref_emotion and p >= emotion_ops.CLEAR_P:
                     clip_emotion[r.audio_key] = lab
+        line_needs: dict[str, set[str]] = {}
+        if vc.self_ref_emotion and vc.self_ref_emotion_lines and tgt_lp.self_ref_emotion:
+            for u in voiced:
+                if u.id not in line_emotion:
+                    continue
+                lab, p = emotion_ops.top(line_emotion[u.id][1], emotion_labels)
+                clip = line_refs.get(u.id) or refs.for_speaker(u.speaker)
+                if lab in tgt_lp.self_ref_emotion and p >= emotion_ops.CLEAR_P and clip:
+                    line_label[u.id] = lab
+                    line_needs.setdefault(clip.audio_key, set()).add(lab)
         self_task = asyncio.create_task(
             _self_refs(
                 cx,
@@ -902,6 +919,7 @@ async def run_job(
                 log,
                 clip_emotion,
                 emotion_labels,
+                line_needs,
             )  # fmt: skip
         )
 
@@ -2570,6 +2588,8 @@ SELF_REF_SEED = 11
 class SelfRefs:
     by_key: dict[str, VoiceRef]  # clip key -> the reference to voice from instead
     rows: list[dict[str, Any]]  # per clip: the candidates, what failed, what was used
+    # (clip key, emotion) -> the clip saying sentences of that emotion (M16)
+    by_emotion: dict[tuple[str, str], VoiceRef] = field(default_factory=dict)
 
 
 async def _self_refs(
@@ -2583,6 +2603,7 @@ async def _self_refs(
     log: Callable[[str], None],
     clip_emotion: dict[str, str] | None = None,
     emotion_labels: list[str] | None = None,
+    line_needs: dict[str, set[str]] | None = None,
 ) -> SelfRefs:
     """A reference in the target language for each clip a line is voiced from (the speakers'
     references first, then the delivery clips of M12), in the actor's own cloned voice
@@ -2670,10 +2691,12 @@ async def _self_refs(
     # each clip says the neutral sentences; a delivery clip in a clear emotion (M16) also says
     # that emotion's, after them (the neutral takes keep their cache keys)
     clip_emotion = clip_emotion or {}
+    line_needs = line_needs or {}
     said: list[list[tuple[str, str | None]]] = []
     for r in clips:
-        lab = clip_emotion.get(r.audio_key)
-        extra = [(t, lab) for t in lp.self_ref_emotion.get(lab, [])] if lab else []
+        labs = sorted(({clip_emotion.get(r.audio_key)} | line_needs.get(r.audio_key, set()))
+                      - {None})  # fmt: skip
+        extra = [(t, lab) for lab in labs for t in lp.self_ref_emotion.get(lab, [])]
         said.append([(t, None) for t in lp.self_ref] + extra)
     order = [(j, k) for j in range(len(clips)) for k in range(len(said[j]))]
     flat = await asyncio.gather(*(candidate(clips[j], j, k, said[j][k][0]) for j, k in order))
@@ -2717,6 +2740,7 @@ async def _self_refs(
             log(f"      self-references: gender not checked ({str(e)[:120]})")
 
     by_key: dict[str, VoiceRef] = {}
+    by_emotion: dict[tuple[str, str], VoiceRef] = {}
     rows: list[dict[str, Any]] = []
     main_keys = {r.audio_key for r in refs.refs}
     for j, ref in enumerate(clips):
@@ -2727,7 +2751,8 @@ async def _self_refs(
                                          vc.self_ref_margin_min)  # fmt: skip
         neutral = [c if not c.emotion else dataclasses.replace(c, failed=["emotion"])
                    for c in cs]  # fmt: skip
-        kept = selfref_ops.pick_emotion(cs, vc.self_ref_keep)
+        own = clip_emotion.get(ref.audio_key)
+        kept = selfref_ops.pick_emotion(cs, vc.self_ref_keep, own) if own else []
         in_emotion = bool(kept)
         if not kept:
             kept = selfref_ops.pick(neutral, vc.self_ref_keep)
@@ -2759,8 +2784,25 @@ async def _self_refs(
             by_key[ref.audio_key] = new
             row["ref"] = new.audio_key
             row["ref_seconds"] = new.seconds
+            if in_emotion:
+                by_emotion[(ref.audio_key, own)] = new
         elif not main:
             row["fallback"] = "reference"
+        # the clip in each emotion its lines need (M16)
+        for lab in sorted(line_needs.get(ref.audio_key, set()) - ({own} if in_emotion else set())):
+            k2 = selfref_ops.pick_emotion(cs, vc.self_ref_keep, lab)
+            if not k2:
+                continue
+            j2: JoinRes = await cx.local(
+                "audio.join", selfref_ops.join,
+                JoinReq(audio_keys=[cs[i].audio_key for i in k2]), JoinRes,
+                subject=f"self-ref-{ref.speaker}",
+            )  # fmt: skip
+            by_emotion[(ref.audio_key, lab)] = ref.model_copy(update={
+                "audio_key": j2.audio_key, "seconds": round(j2.dur_ms / 1000, 2),
+                "text": " ".join(cs[i].text for i in k2),
+            })  # fmt: skip
+            row.setdefault("emotions", {})[lab] = {"kept": k2, "ref": j2.audio_key}
         rows.append(row)
     for ref in clips:  # delivery clips without one: voiced as their speaker's reference
         main_ref = refs.for_speaker(ref.speaker)
@@ -2795,7 +2837,11 @@ async def _self_refs(
         said_emo = f" ({sum(emo.values())} in their emotion: {dict(emo)})" if emo else ""
         log(f"      delivery clips: {sum('ref' in r for r in deliv)} of {len(deliv)} with a "
             f"{tgt} reference{said_emo}, the rest voiced as their speaker's")  # fmt: skip
-    return SelfRefs(by_key, rows)
+    if by_emotion:
+        per = Counter(lab for _, lab in by_emotion)
+        log(f"      references in a line's emotion: {len(by_emotion)} (clip, emotion) "
+            f"{dict(per)}")  # fmt: skip
+    return SelfRefs(by_key, rows, by_emotion)
 
 
 def _self_ref_metrics(sr: SelfRefs) -> dict[str, Any]:

@@ -153,3 +153,15 @@ def test_emotion_sentences_win_when_one_passes_and_never_by_the_neutral_rules():
         c.failed = ["p(vi) 0.90"]
     assert pick_emotion(cands, 2) == []  # none passed: the neutral ones are picked next
     assert pick(cands, 2) == [0, 1]
+
+
+def test_a_clip_can_hold_references_in_several_emotions():
+    from dub.ops.self_ref import pick_emotion
+
+    cands = [_c(), _c(), _c(), _c()]
+    for c, (lab, pe) in zip(cands, (("sad", 0.9), ("sad", 0.4), ("happy", 0.8), ("happy", 0.9)),
+                            strict=True):  # fmt: skip
+        c.emotion, c.p_emotion = lab, pe
+    assert pick_emotion(cands, 2, "sad") == [0, 1]
+    assert pick_emotion(cands, 1, "happy") == [3]
+    assert pick_emotion(cands, 2, "angry") == []

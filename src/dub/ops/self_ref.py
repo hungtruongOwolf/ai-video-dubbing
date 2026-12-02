@@ -84,11 +84,12 @@ def pick(cands: list[Candidate], keep: int) -> list[int]:
     return sorted(ok[:keep])
 
 
-def pick_emotion(cands: list[Candidate], keep: int) -> list[int]:
+def pick_emotion(cands: list[Candidate], keep: int, label: str | None = None) -> list[int]:
     """Of the emotion sentences that passed, the most in their emotion (emotion2vec). No
     floor on that probability: in the owner's blind test the emotion references won lines
     whose own probability was near 0 ("Thần ơi." 5 vs 3, from a sad reference at 0.0)."""
-    ok = [i for i, c in enumerate(cands) if c.emotion and not c.failed]
+    ok = [i for i, c in enumerate(cands)
+          if c.emotion and (label is None or c.emotion == label) and not c.failed]  # fmt: skip
     ok.sort(key=lambda i: (-(cands[i].p_emotion or 0.0), -(cands[i].p_lang or 0.0), i))
     return sorted(ok[:keep])
 

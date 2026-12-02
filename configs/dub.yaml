@@ -97,6 +97,13 @@ voice:
   # likeness 0.80 -> 0.75; the owner rated "keeps the actor's emotion" 3.73 -> 4.75 (blind,
   # 14 lines, repeats identical). The speakers' main references stay neutral.
   self_ref_emotion: true
+  # M16: and a line with a clear emotion of its own is voiced from its clip saying sentences
+  # of the LINE's emotion (one reference per clip and emotion). On the drama, of 136 such
+  # lines 76 were still voiced from a neutral reference and 10 from a clip in another emotion;
+  # on 84 of them the dub's probability of the source emotion went 0.131 -> 0.256, label match
+  # 0.11 -> 0.26, pitch-range agreement 0.07 -> 0.30, p(vi) 0.881 -> 0.886, likeness 0.773 ->
+  # 0.751 (experiments/emo_line.py); the owner rated it 4.71 -> 4.88 (blind, 14 lines)
+  self_ref_emotion_lines: true
 
 # Who says each line: the LLM reads the script this many times (concurrently) and each line
 # goes to the character most readings give it; lines the readings disagree on are flagged.

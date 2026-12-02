@@ -195,3 +195,20 @@ def test_a_short_lines_floor_has_its_own_reference_and_its_rate_does_not():
     f = fit_unit(**kw, floor_ref_ms=340)  # against its planned length: 380 < 425, as it is
     assert f.stretch == 1.0 and f.end_ms == 380
     assert abs(f.rate - 213 / 380) < 0.001  # the rate is still the average rate's
+
+
+def test_a_line_gets_room_for_a_comfortable_rate():
+    from dub.ops.timing import exact_target_ms
+
+    # 20 syllables in a 4.0 s slot with room to 5.5 s: at 4.7/s it would be read in the slot
+    # (4255 ms predicted); at the comfortable 4.2/s it needs 4762 ms, and gets it
+    natural, comfort = round(20 / 4.7 * 1000), round(20 / 4.2 * 1000)
+    assert exact_target_ms(4000, natural, (0.85, 1.10)) == 4000
+    assert exact_target_ms(4000, natural, (0.85, 1.10), room_ms=5500,
+                           comfort_ms=comfort) == comfort  # fmt: skip
+    # never past the room, nor slower than the safe ratio allows
+    assert exact_target_ms(4000, natural, (0.85, 1.10), room_ms=4300, comfort_ms=comfort) == 4300
+    assert exact_target_ms(4000, natural, (0.95, 1.10), room_ms=9000,
+                           comfort_ms=comfort) == round(natural / 0.95)  # fmt: skip
+    # a slot longer than the comfortable length: as before (capped by the safe ratio)
+    assert exact_target_ms(6000, natural, (0.85, 1.10), room_ms=9000, comfort_ms=comfort) == 5006

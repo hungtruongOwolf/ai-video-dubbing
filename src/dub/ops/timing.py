@@ -172,6 +172,7 @@ def exact_target_ms(
     linear_ms: int | None = None,
     min_rate: float | None = None,
     room_ms: int | None = None,
+    comfort_ms: int | None = None,
 ) -> int:
     """Length to request from an "exact" engine (OmniVoice): as close to the slot as
     possible while staying inside safe_ratio, and never slower than `min_rate` times the
@@ -187,7 +188,10 @@ def exact_target_ms(
         hi = min(hi, linear_ms / min_rate)
     if room_ms:
         hi = min(hi, room_ms)
-    return round(min(max(slot_ms, lo), hi))
+    # M16: not faster than a comfortable rate when the room allows (the drama's rushed lines,
+    # 6+ syllables per voiced second, had 1.69x their length of room at the median)
+    floor = max(slot_ms, lo, min(comfort_ms or 0, hi))
+    return round(min(floor, hi))
 
 
 # ---------------------------------------------------------------- steps 2 + 5: place and stretch

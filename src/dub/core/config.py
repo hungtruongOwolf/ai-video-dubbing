@@ -114,6 +114,9 @@ class Langpack(Cfg):
     iso639_2: str = "und"  # 3-letter code for container metadata
     speech_unit: Literal["syllable", "char", "word"] = "syllable"
     units_per_s: float = 4.5  # average speaking rate (estimate; E7 in M3 measures it)
+    # A comfortable rate for a dub (pauses included): a line that would run faster gets more
+    # of its room (timing.comfort); None = the slot as before
+    comfort_units_per_s: float | None = None
     joiner: str = " "  # "" for zh/ja/th
     # M8: a short line takes longer than its units at the average rate (the onset, the
     # lengthened last syllable). Its planned length is multiplied by short_boost up to
@@ -207,6 +210,9 @@ class TimingCfg(Cfg):
     # M16: the take's pauses at the text's own breaks (. ! ? … , ; : inside the line) are not
     # shortened where the actor speaks through them
     phrase_keep_punct: bool = True
+    # M16: an exact engine is asked for at least the line at the langpack's comfortable rate
+    # (comfort_units_per_s, at the actor's pace), within the line's room
+    comfort: bool = True
     # A line is planned at the actor's pace in it (dub.ops.pace): (their rate in the line /
     # their median rate) ** pace_follow, within pace_range; 0 = every line at the average rate
     pace_follow: float = 0.7
@@ -322,6 +328,9 @@ class VoiceCfg(Cfg):
     # the langpack's self_ref_emotion sentences of that emotion; the neutral ones flattened it
     # (M16: owner's blind rating of emotion 3.73 -> 4.75 on 14 lines)
     self_ref_emotion: bool = True
+    # ...and every line with a clear emotion is voiced from its clip saying sentences of the
+    # LINE's emotion (one reference per clip and emotion), the clip's own emotion aside
+    self_ref_emotion_lines: bool = True
 
 
 class SpeakersCfg(Cfg):
