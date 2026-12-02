@@ -66,6 +66,7 @@ JOB_FILES = {
     "refs.json",
     "batches.json",
     "self_refs.json",
+    "emotion.json",
 }
 _ID = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
 _KEY = re.compile(r"^[0-9a-f]{32}(\.[A-Za-z0-9]{1,8})?$")

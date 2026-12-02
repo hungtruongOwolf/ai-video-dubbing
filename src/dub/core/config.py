@@ -131,6 +131,10 @@ class Langpack(Cfg):
     # neutral sentences voiced from each actor's clip into a target-language reference
     # (voice.self_ref)
     self_ref: list[str] = Field(default_factory=list)
+    # The same per emotion (emotion2vec's classes: angry, sad, happy, fearful, surprised,
+    # disgusted): a delivery clip heard in that emotion says these instead of the neutral ones,
+    # so its reference keeps the emotion (M16 experiment, experiments/emo_ref.py)
+    self_ref_emotion: dict[str, list[str]] = Field(default_factory=dict)
     # A line made only of these (laughter, a cry, a filler: 哈哈, 啊, "uh-huh") keeps its
     # original audio: dubbed, "Ha" sounds fake and rarely fits a 20 ms slot. A regex matched
     # against the whole line, lower-cased, without spaces and punctuation; "" = none.

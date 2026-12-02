@@ -131,6 +131,11 @@ def test_final_profile_runs_the_qa_gate_take_by_take(demo, tmp_path):
     assert m["qa_passed"] == 1.0 and m["speakers"] >= 1 and "ref_sim" in m
     # M14: every short wording checked for lost meaning (the fake checker keeps them all)
     assert m["short_checked"] >= 1 and m["short_flagged"] == 0 and sum(m["variants"].values())
+    if (job / "emotion.json").exists():  # written when the emotion provider ran
+        emo = json.loads((job / "emotion.json").read_text(encoding="utf-8"))
+        assert emo["labels"] and emo["vocals16_key"] and emo["lines"]
+        line = next(iter(emo["lines"].values()))
+        assert len(line["source"]) == len(emo["labels"])
 
 
 def test_confirm_cast_stops_before_translation_then_corrections_apply(demo, tmp_path, capsys):

@@ -1520,8 +1520,11 @@ async def run_job(
 
         placements = list(await asyncio.gather(*(dub_and_check(i) for i in range(len(units)))))
         prosody_stats = await _prosody_agreement(cx, placements, line_prosody)
+        dub_emotion: dict[str, list[float]] = {}
         prosody_stats.update(
-            await _emotion_agreement(cx, placements, line_emotion, emotion_labels, log)
+            await _emotion_agreement(
+                cx, placements, line_emotion, emotion_labels, log, dub_emotion
+            )  # fmt: skip
         )
         if styles:
             prosody_stats["style_lines"] = sum(1 for p in placements if p.unit_id in line_refs)
@@ -1770,6 +1773,14 @@ async def run_job(
         (job_dir / "self_refs.json").write_text(
             json.dumps({"rows": self_refs.rows}, ensure_ascii=False, indent=1), encoding="utf-8"
         )
+    if line_emotion:  # each line's emotion, source and dub (analysis, experiments)
+        emo_file = {
+            "labels": emotion_labels, "vocals16_key": vocals16.audio_key,
+            "lines": {uid: {"source": [round(x, 4) for x in sc],
+                            "dub": [round(x, 4) for x in dub_emotion.get(uid, [])]}
+                      for uid, (_, sc) in line_emotion.items()},
+        }  # fmt: skip
+        (job_dir / "emotion.json").write_text(json.dumps(emo_file), encoding="utf-8")
     cx.flush_stats()
     ws.db.upsert_job(
         job_id,
@@ -2371,8 +2382,10 @@ async def _emotion_agreement(
     source: dict[str, tuple[list[float], list[float]]],
     labels: list[str],
     log: Callable[[str], None],
+    dub_scores: dict[str, list[float]] | None = None,
 ) -> dict[str, Any]:
-    """Does the dub's emotion follow the source's, line by line (dub.ops.emotion)?"""
+    """Does the dub's emotion follow the source's, line by line (dub.ops.emotion)?
+    `dub_scores` receives each dubbed line's class probabilities (emotion.json)."""
     dubbed = [p for p in placements if p.variant != "original" and p.unit_id in source]
     if len(dubbed) < 3:
         return {}
@@ -2388,6 +2401,8 @@ async def _emotion_agreement(
         for p, v, sc in zip(dubbed, res.vectors, res.scores, strict=True)
         if v
     ]
+    if dub_scores is not None:
+        dub_scores.update({r[0]: r[5] for r in rows})
     return emotion_ops.agreement(rows, labels or res.labels)
 
 
