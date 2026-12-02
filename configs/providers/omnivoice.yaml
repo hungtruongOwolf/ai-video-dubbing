@@ -25,5 +25,8 @@ caps:
   needs_ref_text: false
   ref_accent: true      # clones by continuing its prompt: a Chinese reference, a Chinese accent
   sample_rate: 24000
-limits: {max_concurrency: 32, max_batch: 16}   # M5: lines queued at the worker run as one batch
+# M5: lines queued at the worker run as one batch. M19: OmniVoice pads every line of a batch
+# to the longest one (prompt + target), so a batch is filled with the queued lines closest in
+# length to the oldest (batch_by_length); its speed gain is still to be measured.
+limits: {max_concurrency: 32, max_batch: 16, batch_by_length: true}
 description: Zero-shot voice cloning TTS with exact duration control.

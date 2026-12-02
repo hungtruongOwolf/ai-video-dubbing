@@ -44,6 +44,10 @@ class Caps(Cfg):
 class Limits(Cfg):
     max_concurrency: int = 4  # calls in flight from one job (the executor's semaphore)
     max_batch: int = 1  # worker: queued calls run together when the provider has run_batch
+    # worker: fill a batch with the queued calls closest in length to the oldest one (target_ms,
+    # else characters of text) instead of in arrival order; for models that pad every item
+    # of a batch to its longest one
+    batch_by_length: bool = False
 
 
 class OnError(Cfg):

@@ -583,6 +583,99 @@ def test_cheap_calls_are_served_before_queued_batches(cfg, ws):
     assert state._take()[0].op == "tts.synthesize"  # then the queue in order
 
 
+def _tts_limits(cfg: Config, **limits) -> Config:
+    providers = dict(cfg.providers)
+    m = providers["fake_tts"]
+    providers["fake_tts"] = m.model_copy(update={"limits": m.limits.model_copy(update=limits)})
+    return Config(cfg.root, cfg.dub, cfg.langpacks, providers)
+
+
+def _tts_task(uid: str, target_ms: int | None = None, text: str = "xin chào", **params):
+    from dub.worker.server import _Task
+
+    req = SynthReq(unit_id=uid, text=text, lang="vi", speaker="S1", target_ms=target_ms)
+    return _Task("fake_tts", "tts.synthesize", params, req)
+
+
+def _ids(tasks) -> list[str]:
+    return [t.req.unit_id for t in tasks]
+
+
+def _mixed_lengths_queue():
+    return [
+        _tts_task("u0", 3000), _tts_task("u1", 500), _tts_task("px", 3000, x=1),
+        _tts_task("u2", 8000), _tts_task("u3", 2800), _tts_task("u4", 3300),
+        _tts_task("u5", 600), _tts_task("u6", 2500),
+    ]  # fmt: skip
+
+
+def test_batch_by_length_takes_the_oldest_call_and_the_closest_lengths(cfg, ws):
+    # OmniVoice pads every line of a batch to the longest one: a 0.5 s line batched with an
+    # 8 s one is mostly padding.
+    state = WorkerState("fx", ["fake_tts"], _tts_limits(cfg, max_batch=4, batch_by_length=True),
+                        ws.cas)  # fmt: skip
+    state.queue = _mixed_lengths_queue()
+    # 3000 ms: 2800 (200), 3300 (300), 2500 (500) beat 600 (2400), 500 (2500) and 8000 (5000);
+    # px is as long but has other params
+    assert _ids(state._take()) == ["u0", "u3", "u4", "u6"]
+    assert _ids(state.queue) == ["u1", "px", "u2", "u5"]  # the rest keep their order
+    assert _ids(state._take()) == ["u1", "u2", "u5"]  # then the oldest one left
+    assert _ids(state._take()) == ["px"]
+
+
+def test_batch_by_length_off_keeps_arrival_order(cfg, ws):
+    state = WorkerState("fx", ["fake_tts"], _tts_limits(cfg, max_batch=4), ws.cas)
+    state.queue = _mixed_lengths_queue()
+    assert _ids(state._take()) == ["u0", "u1", "u2", "u3"]
+    assert _ids(state.queue) == ["px", "u4", "u5", "u6"]
+
+
+def test_batch_by_length_always_includes_the_oldest_call(cfg, ws):
+    # A long line among short ones is not left waiting for a batch of its length.
+    state = WorkerState("fx", ["fake_tts"], _tts_limits(cfg, max_batch=3, batch_by_length=True),
+                        ws.cas)  # fmt: skip
+    state.queue = [_tts_task("long", 9000)] + [_tts_task(f"s{i}", 500 + 50 * i) for i in range(6)]
+    state.queue.append(_tts_task("long2", 8500))
+    assert _ids(state._take()) == ["long", "s5", "long2"]
+    assert _ids(state.queue) == ["s0", "s1", "s2", "s3", "s4"]
+
+
+def test_batch_by_length_falls_back_to_characters_and_then_to_arrival_order(cfg, ws):
+    state = WorkerState("fx", ["fake_tts"], _tts_limits(cfg, max_batch=3, batch_by_length=True),
+                        ws.cas)  # fmt: skip
+    state.queue = [
+        _tts_task("c10", text="a" * 10), _tts_task("c2", text="a" * 2),
+        _tts_task("ms", 10, text="a"), _tts_task("c9", text="a" * 9),
+        _tts_task("c20", text="a" * 20),
+    ]  # fmt: skip
+    assert _ids(state._take()) == ["c10", "c2", "c9"]  # 9 and 2 characters are closest to 10
+    # Calls without a length comparable to the oldest one's (none, or milliseconds against
+    # characters) come after the others, in arrival order.
+    state.queue = [
+        _tts_task("first", 3000), _tts_task("none_a", text=""), _tts_task("near", 100),
+        _tts_task("chars", text="a" * 3000), _tts_task("far", 9000), _tts_task("none_b", text=""),
+    ]  # fmt: skip
+    state.cfg = _tts_limits(state.cfg, max_batch=4)
+    assert _ids(state._take()) == ["first", "none_a", "near", "far"]
+    assert _ids(state.queue) == ["chars", "none_b"]
+
+
+def test_batch_by_length_still_serves_cheap_calls_first(cfg, ws):
+    from dub.contracts.v1 import EmbedReq
+    from dub.worker.server import _Task
+
+    bcfg = _tts_limits(cfg, max_batch=2, batch_by_length=True)
+    state = WorkerState("fx", ["fake_tts", "fake_diarize"], bcfg, ws.cas)
+    state.queue = [
+        _tts_task("u0", 3000), _tts_task("u1", 500),
+        _Task("fake_diarize", "audio.embed", {}, EmbedReq(audio_key="k.wav")),
+        _tts_task("u2", 2900),
+    ]  # fmt: skip
+    assert [t.op for t in state._take()] == ["audio.embed"]
+    assert _ids(state._take()) == ["u0", "u2"]
+    assert _ids(state.queue) == ["u1"]
+
+
 def test_candidate_only_envs_wait_for_a_pod_rented_for_them(tmp_path, monkeypatch):
     from dub.core.config import load_config
     from dub.pod.envs import CANDIDATE_ROOT, EnvManager

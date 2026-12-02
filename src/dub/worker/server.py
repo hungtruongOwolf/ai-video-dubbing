@@ -12,7 +12,9 @@ runs the models (one GPU, one model run at a time); HTTP handler threads queue c
 Continuous batching (M5): when the runner frees up, it takes the first queued call and every
 other queued call with the same provider, op and params, up to the manifest's
 `limits.max_batch`, and runs them in one `run_batch` call if the provider has one. Nothing
-waits for a batch to fill: an idle worker runs a lone call at once.
+waits for a batch to fill: an idle worker runs a lone call at once. With
+`limits.batch_by_length`, the first call is joined by the queued calls closest to it in length
+instead of the next ones in arrival order (M19).
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import math
 import sys
 import threading
 import time
@@ -78,6 +81,24 @@ def _quick(t: _Task) -> bool:
     return t.op in QUICK_OPS or bool(getattr(t.req, "detect_only", False))
 
 
+def _length(req: Any) -> tuple[str, int] | None:
+    """A call's length for `limits.batch_by_length`: its target_ms when set, else the number
+    of characters of its text; None when it has neither."""
+    if getattr(req, "target_ms", None):
+        return ("ms", req.target_ms)
+    text = getattr(req, "text", None)
+    return ("chars", len(text)) if isinstance(text, str) and text else None
+
+
+def _distance(a: Any, b: Any) -> float:
+    """How far apart two calls are in length; inf when they cannot be compared (one has no
+    length, or one is measured in milliseconds and the other in characters)."""
+    la, lb = _length(a), _length(b)
+    if la is None or lb is None or la[0] != lb[0]:
+        return math.inf
+    return abs(la[1] - lb[1])
+
+
 # The order in which a job first calls the ops (phase A, then voicing).
 OP_FIRST_USE = [
     "audio.separate", "asr.transcribe", "audio.diarize", "audio.embed", "audio.voice_profile",
@@ -127,12 +148,18 @@ class WorkerState:
             # waited p50 1.7 s / p90 7.8 s on the drama, and every take's QA waits for it.
             k = min(range(len(self.queue)), key=lambda i: (not _quick(self.queue[i]), i))
             first = self.queue.pop(k)
-            limit = self.cfg.providers[first.pid].limits.max_batch
-            batch, rest = [first], []
-            for t in self.queue:
-                same = (t.pid, t.op, t.pkey) == (first.pid, first.op, first.pkey)
-                (batch if same and len(batch) < limit else rest).append(t)
-            self.queue[:] = rest
+            limits = self.cfg.providers[first.pid].limits
+            key = (first.pid, first.op, first.pkey)
+            same = [i for i, t in enumerate(self.queue) if (t.pid, t.op, t.pkey) == key]
+            if limits.batch_by_length:
+                # A model that pads every item of a batch to its longest one spends most of a
+                # batch mixing a 0.5 s line with an 8 s one on padding: the oldest call (so
+                # nothing starves) with the queued calls closest to it in length. The sort is
+                # stable: ties, and calls without a comparable length, keep the queue order.
+                same.sort(key=lambda i: _distance(first.req, self.queue[i].req))
+            taken = set(same[: max(0, limits.max_batch - 1)])
+            batch = [first] + [t for i, t in enumerate(self.queue) if i in taken]
+            self.queue[:] = [t for i, t in enumerate(self.queue) if i not in taken]
             return batch
 
     def _loop(self) -> None:

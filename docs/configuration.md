@@ -187,6 +187,10 @@ A provider batches when its manifest allows it and its adapter has `run_batch`:
 limits: {max_concurrency: 32, max_batch: 16}   # calls in flight per job / largest batch
 ```
 
+With `batch_by_length: true` in `limits` (OmniVoice), the worker fills a batch with the queued
+calls closest in length to the oldest one (`target_ms`, else characters of text) instead of in
+arrival order, because the model pads every item of a batch to the longest one.
+
 One run can override provider parameters without editing a manifest (the values are part of
 the cache keys, so the variant is cached apart):
 
