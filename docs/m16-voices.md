@@ -223,3 +223,39 @@ voiced in their emotion; 39 still come from a neutral delivery clip, 37 from the
 From delivery clips (43 lines) p(source emotion) 0.067 -> 0.231; from main references (31)
 0.178 -> 0.294. No cost in accent or words this time; likeness -0.02. Blind kit for the owner:
 `nghe-cam-xuc-2` (14 of the 74 lines, key dub-workspace/kits/cam-xuc-2.key.json). Pending.
+
+## Pauses at full stops, and rushed speech
+
+The owner, after the emotion work: "the pause at a full stop is too short, the speech feels
+rushed". Between lines the dub keeps the source's gaps (median ratio 0.97-1.00 for gaps of
+0.4-3 s on the drama), so `experiments/pauses.py` measures inside the lines: the 199 lines with
+a break inside (65 with a sentence break), internal silences of 80 ms or more (10 ms frames
+under the peak - 35 dB); the longest K as the K full stops, the next as the commas.
+
+| (199 lines) | full stop p50 | p25 | under 200 ms | comma p50 | voiced syl/s p50 | p90 |
+|---|---|---|---|---|---|---|
+| the actor | 800 | 540 | 1.3% | 505 | | |
+| OmniVoice at its own length | 330 | 260 | 13.8% | 200 | 5.94 | 6.90 |
+| dub before | 655 | 420 | 8.7% | 275 | 5.45 | 6.45 |
+| + text breaks kept (`timing.phrase_keep_punct`) | 635 | 440 | 5.0% | **405** | 5.60 | 6.63 |
+| + emotion lines, comfortable rate | 640 | 470 | 3.7% | 395 | 5.56 | 6.58 |
+| + slowest bound at the average rate | **685** | **490** | 3.7% | 395 | 5.51 | 6.58 |
+
+- **Cause 1, fixed: M11 cut the text's pauses.** A take's silence over 220 ms that the actor
+  speaks through was shortened to 100 ms: 208 on the drama (172 matched to the actor), many
+  at Vietnamese full stops and commas where the Chinese actor does not pause. Now as many of
+  the take's longest silences as the text has breaks (. ! ? … , ; : followed by words) are kept
+  (`dub.ops.phrases.text_breaks`): 111 shortened; the comma pause 275 -> 405 ms.
+- **Cause 2: the actor's quick pace capped lines inside long slots.** A line's slowest bound
+  was its paced natural length / 0.85: a fast actor who paused a lot left the dub reading 29
+  syllables in 6.06 s of a 7.15 s slot. Now that bound uses the line at the average rate when
+  it is longer (`exact_target_ms`). And `timing.comfort` asks at least the line at the
+  langpack's `comfort_units_per_s` (vi 4.2, at the actor's pace) within its room: the rushed
+  lines had 1.69x their length of room at the median, all lines used 52% of theirs.
+- **But OmniVoice spends extra time on pauses, not on slower speech**: the voiced rate moved
+  5.60 -> 5.51 while the full-stop pause grew 635 -> 685 ms (as in M15's pace work). Its
+  speaking rate follows its prompt; `experiments/ref_rate.py` tests slower self-references.
+
+Job measures across the three runs: QA failed 10 / 10 / 10, CER p95 0.105 / 0.100 / 0.100,
+likeness 0.823 / 0.835 / 0.840, overflow 3 / 3 / 3, onset p95 150 ms throughout, same top
+emotion 0.184 / 0.235 / 0.243.
