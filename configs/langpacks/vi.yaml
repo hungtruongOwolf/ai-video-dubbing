@@ -4,10 +4,10 @@ name: Vietnamese
 iso639_2: vie
 speech_unit: syllable          # every Vietnamese word is one syllable
 units_per_s: 4.7               # E7: OmniVoice (cross-lingual clone) loses words above ~4.7 syl/s
-# M16: a dub line is given room for at least this rate (pauses included), at its actor's pace:
-# planned at 4.7 the drama's lines with a break inside ran at 5.6 syllables per voiced second
-# (p90 6.6) and the owner heard them rushed, with room to spare around them
-comfort_units_per_s: 4.2
+# M16: comfort_units_per_s (a longer exact length, into the room after the line) is left
+# unset: it barely slowed the speech (5.60 -> 5.56 syl per voiced second; OmniVoice spends
+# extra time on pauses) and its longer takes started lines 200 ms ahead of the actor on the
+# eval's monologue (onset p95 120 -> 200 ms). The slowdown below does the slowing.
 # M16: OmniVoice reads 5.5-5.7 syllables per voiced second whatever length it is given (it
 # lengthens its pauses) or how slow its reference is (experiments/ref_rate.py): a line faster
 # than this is played slower, down to 0.9x in all (the owner's 0.9-1.1), into its silence
