@@ -56,6 +56,30 @@ def _ws():
                           db_path=Path("/tmp/exp.sqlite"))  # fmt: skip
 
 
+_SYL = re.compile(r"[^\W\d_]+")
+
+
+def d_count(text: str) -> int:
+    return sum(1 for w in _SYL.findall(text.lower()) if w.startswith("đ"))
+
+
+def d_ok(ref: str, hyp: str) -> list[int]:
+    """Per syllable of `ref` starting with đ: (đ syllables heard with đ, đ syllables aligned
+    to a heard syllable), aligning the syllables (difflib)."""
+    import difflib
+
+    r, h = _SYL.findall(ref.lower()), _SYL.findall(hyp.lower())
+    ok = n = 0
+    sm = difflib.SequenceMatcher(a=[x[1:] or x for x in r], b=[x[1:] or x for x in h])
+    for tag, i0, i1, j0, j1 in sm.get_opcodes():
+        if tag in ("equal", "replace") and i1 - i0 == j1 - j0:
+            for i, j in zip(range(i0, i1), range(j0, j1), strict=True):
+                if r[i].startswith("đ"):
+                    n += 1
+                    ok += h[j].startswith("đ")
+    return [ok, n]
+
+
 def length_class(n: int) -> str:
     return "short" if n <= 6 else "medium" if n <= 15 else "long"
 
@@ -76,6 +100,10 @@ def main() -> None:
     ap.add_argument("--arms", default="omni,khanh,f5,f5_free")
     ap.add_argument("--threads", type=int, default=8)
     ap.add_argument("--out", default="tts_ab.json")
+    # 2026-12-02: the owner hears "đâu" as "tâu", "được" with a t: lines with at least this
+    # many syllables starting with đ, and Whisper's reading of each take (PhoWhisper's language
+    # model writes the word it expects)
+    ap.add_argument("--min-d", type=int, default=0)
     a = ap.parse_args()
     arms = a.arms.split(",")
     cas = _ws().cas
@@ -102,7 +130,8 @@ def main() -> None:
     cands = [u for u in units if u.get("placement") and u["placement"]["variant"] != "original"
              and not re.search(r"\d", u["placement"]["text"])
              and u["unit"]["speaker"] in main_ref and prompt_for(u)
-             and cas.exists(prompt_for(u)[0])]  # its prompt still in the CAS (gc)  # fmt: skip
+             and cas.exists(prompt_for(u)[0])  # its prompt still in the CAS (gc)
+             and d_count(u["placement"]["text"]) >= a.min_d]  # fmt: skip
     rng = random.Random(20261130)
     rng.shuffle(cands)
     groups = defaultdict(list)
@@ -130,7 +159,14 @@ def main() -> None:
         if tr.dur_ms >= 600 and r.get("centroid"):
             vec = run_worker("speaker", "ecapa_cluster", "audio.embed", {"audio_key": k16})
             sim = round(cosine(vec["vectors"][0], r["centroid"]) / r["self_sim"], 3)
-        return {"audio_key": tr.audio_key, "raw_key": key, "speech_ms": tr.dur_ms,
+        d = {}
+        if a.min_d:
+            wh = run_worker("asr", "whisper_large_v3", "asr.transcribe",
+                            {"audio_key": k16, "lang": "vi"})  # fmt: skip
+            heard_w = " ".join(w["w"] for w in wh["words"])
+            d = {"heard_whisper": heard_w, "d_ok_whisper": d_ok(text, heard_w),
+                 "d_ok_pho": d_ok(text, " ".join(w.w for w in words))}  # fmt: skip
+        return {**d, "audio_key": tr.audio_key, "raw_key": key, "speech_ms": tr.dur_ms,
                 "end_db": end, "cut": end is not None and end > cut_db, "sim_ratio": sim,
                 "p_vi": round((lid.get("lang_probs") or {}).get("vi", 0.0), 4),
                 "cer": round(min(1.0, cer(text, " ".join(w.w for w in kept))), 3),
@@ -193,6 +229,10 @@ def main() -> None:
               f"sim {sum(sims) / max(1, len(sims)):.3f}  cut {sum(r['cut'] for r in sel):2d}  "
               f"speech/clip {sum(r['speech_ms'] / r['clip_ms'] for r in sel) / n:.2f}  "
               f"errors {len(errs)} {errs[:1]}", flush=True)  # fmt: skip
+        if a.min_d:
+            for k in ("d_ok_whisper", "d_ok_pho"):
+                ok, n_d = (sum(r[k][i] for r in sel) for i in (0, 1))
+                print(f"         {k}: {ok} of {n_d} đ syllables heard with đ", flush=True)
     print("saved", out)
 
 

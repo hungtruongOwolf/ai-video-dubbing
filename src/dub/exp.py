@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import shlex
 import time
+import urllib.error
 from collections.abc import Callable
 from pathlib import Path
 
@@ -21,6 +22,8 @@ POD_ROOT = "/workspace/dub"
 EXP_DATA = f"{POD_ROOT}/experiments"
 DONE = "__DUB_EXP_EXIT"
 READ_BYTES = 256 * 1024  # of the log per poll
+NET_TRIES = 40  # polls in a row without the network (~10 minutes at 15 s) before giving up
+NET_ERRORS = (urllib.error.URLError, TimeoutError, ConnectionError, OSError)
 
 
 def start_command(script: str, args: list[str], log_path: str) -> str:
@@ -63,10 +66,19 @@ def run(
     # on every frame wrote megabytes, and reading the whole log every 15 s timed out)
     rest = ""
     code = None
+    lost = 0  # reads in a row that could not reach the Runpod API
     while code is None:
         time.sleep(poll_s)
-        r = api.exec(pod_id, ["sh", "-c", f"tail -c +{seen + 1} {shlex.quote(log_path)} "
-                              f"2>/dev/null | head -c {READ_BYTES}"])  # fmt: skip
+        cmd = f"tail -c +{seen + 1} {shlex.quote(log_path)} 2>/dev/null | head -c {READ_BYTES}"
+        try:
+            r = api.exec(pod_id, ["sh", "-c", cmd])
+        except NET_ERRORS as e:  # a read: tried again (the laptop lost DNS during a 30 min run)
+            lost += 1
+            if lost > NET_TRIES:
+                raise
+            log(f"[exp] the pod's log could not be read ({e}); trying again")
+            continue
+        lost = 0
         chunk = r.get("stdout", "")
         seen += len(chunk.encode("utf-8"))
         *lines, rest = (rest + chunk).split("\n")
