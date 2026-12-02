@@ -154,6 +154,12 @@ class OmniVoiceTTS:
             kwargs["duration"] = [r.target_ms / 1000 if r.target_ms else None for r in reqs]
         if "language" in self.accepts:
             kwargs["language"] = [r.lang for r in reqs]
+        # M19: OmniVoice decodes by recomputing the whole sequence at every step; with the
+        # backbone's default use_cache it still builds a KV cache in each forward, unused
+        # (the FlashInfer path of later OmniVoice versions turns it off for that reason)
+        llm_cfg = getattr(getattr(self.model, "llm", None), "config", None)
+        if llm_cfg is not None and hasattr(llm_cfg, "use_cache"):
+            llm_cfg.use_cache = bool(p.get("llm_cache", True))
         dev = self.model.device
         _CURRENT.gens = [torch.Generator(device=dev).manual_seed(int(r.seed)) for r in reqs]
         _CURRENT.row = 0

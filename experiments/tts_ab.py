@@ -44,6 +44,8 @@ ARMS = {  # arm -> (worker env, provider, length asked[, params])
     "omni16": ("tts", "omnivoice", True, {"num_step": 16}),
     "omni12": ("tts", "omnivoice", True, {"num_step": 12}),
     "omni8": ("tts", "omnivoice", True, {"num_step": 8}),
+    # M19: the backbone's unused KV cache off (same computation, should be the same takes)
+    "omni_nocache": ("tts", "omnivoice", True, {"llm_cache": False}),
 }
 LEAD_MS = 250  # OmniVoice leaves ~250-340 ms of silence inside the length it is asked for
 SEED = 1
