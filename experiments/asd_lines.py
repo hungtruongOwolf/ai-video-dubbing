@@ -80,6 +80,7 @@ def bootstrap(a) -> None:
     sfd = LRASD / "model" / "faceDetector" / "s3fd" / "sfd_face.pth"
     if not sfd.exists():
         shutil.copyfile(cas_path(a.s3fd), sfd)
+    os.environ["ASD_CWD"] = os.getcwd()
     os.chdir(LRASD)
     print(f"[asd] env ready; running in {ENV}", flush=True)
     py = str(ENV / "bin" / "python")
@@ -222,7 +223,8 @@ def main() -> None:
     ap.add_argument("--start", type=float, default=0.0)
     ap.add_argument("--dur", type=float, default=0.0)
     a = ap.parse_args()
-    a.job = a.job.resolve()
+    base = Path(os.environ.get("ASD_CWD", os.getcwd()))  # before bootstrap moved to LR-ASD
+    a.job = (base / a.job).resolve()
     if not a.out.is_absolute():
         a.out = Path(os.environ.get("DUB_EXP_DATA", ".")).resolve() / a.out
     bootstrap(a)
