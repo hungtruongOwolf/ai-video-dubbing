@@ -178,7 +178,10 @@ routes:
     # M8: a line whose every take carries the actor's accent (heard as the source language
     # by the QA gate) gets one take from VieNeu: 3.7% of a zh drama's lines heard as Chinese
     # against OmniVoice's 22% (18% best of 3), voice likeness 0.51 vs 0.53 (experiments/accent.py)
-    - {id: accent-retry, when: {take.accent_retry: true}, use: [vieneu_v3_turbo]}
+    # Off (2026-12-02): since the self-references (M15) and the emotion refs (M16) it no longer
+    # fires: 0 of 2361 takes of the 38-minute drama (dub-m16b and M18c) and none in the eval's
+    # cases, while VieNeu's worker took 1.2 GB of GPU memory and 2.3 GB of RAM on every pod.
+    # - {id: accent-retry, when: {take.accent_retry: true}, use: [vieneu_v3_turbo]}
     # A line whose every take failed the QA gate gets one take from OmniVoice (when another
     # engine voiced it): VieNeu read "Không hứng" as "không hơn" in 9 takes of 9.
     - {id: qa-retry, when: {take.qa_retry: true}, use: [omnivoice]}

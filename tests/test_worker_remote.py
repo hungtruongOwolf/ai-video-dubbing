@@ -580,10 +580,11 @@ def test_candidate_only_envs_wait_for_a_pod_rented_for_them(tmp_path, monkeypatc
     monkeypatch.delenv("DUB_CANDIDATES", raising=False)
     envs = EnvManager(cfg, tmp_path, tmp_path, tmp_path).envs
     assert "f5" not in envs  # a normal pod: neither installed nor started
+    assert "tts2" not in envs  # VieNeu, a candidate since 2026-12-02 (no route picks it)
     assert "khanhtts_omnivoice" in envs["tts"].providers  # shares an env: loaded on first use
     monkeypatch.setenv("DUB_CANDIDATES", "1")
     m = EnvManager(cfg, tmp_path, tmp_path, tmp_path)
-    assert "f5" in m.envs and m.candidate_venvs == {"f5"}
+    assert "f5" in m.envs and m.candidate_venvs == {"f5", "tts2"}
     assert CANDIDATE_ROOT.as_posix().startswith("/root")  # off the network volume
 
 

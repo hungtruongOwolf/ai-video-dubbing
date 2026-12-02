@@ -122,19 +122,17 @@ def test_a_candidate_runs_only_when_named_on_the_command_line(cfg):
     assert r.route("tts.synthesize", {"tgt_lang": "vi"}).chain[0] == "fake_tts"
 
 
-def test_a_take_with_an_accent_is_retried_by_the_accent_route(cfg):
-    """The accent-retry rule (configs/dub.yaml) names VieNeu; it serves vi and en only, and
-    off the pod its worker is absent, which the pipeline reports and skips."""
-    rule = next(r for r in cfg.dub.routes["tts.synthesize"] if r.id == "accent-retry")
-    assert rule.use == ["vieneu_v3_turbo"]
+def test_an_accent_retry_no_longer_routes_to_vieneu(cfg):
+    """The accent-retry rule is off (2026-12-02: it no longer fired, 0 of 2361 drama takes) and
+    VieNeu is a candidate: a take with an accent stays on the langpack chain, whose first
+    engine is the one that voiced it, so the pipeline's engine_retry skips it."""
+    assert not any(r.id == "accent-retry" for r in cfg.dub.routes["tts.synthesize"])
+    assert cfg.providers["vieneu_v3_turbo"].status == "candidate"
+    assert not cfg.providers["vieneu_v3_turbo"].preload
     c = _cfg_with_tts(cfg)
-    r = Router(c, profile="final")
-    # off the pod VieNeu's worker is absent: the line falls back to the langpack chain
-    tr = r.route("tts.synthesize", {"tgt_lang": "vi", "take.accent_retry": True})
-    assert tr.rule_id == "accent-retry" and tr.source == "langpack"
-    assert tr.chain == ["fake_tts", "fake_tts_exact"]
-    assert any(x.provider == "vieneu_v3_turbo" and "tts2" in x.reason for x in tr.rejected)
-    assert Router(c, profile="final").route("tts.synthesize", {"tgt_lang": "vi"}).rule_id is None
+    facts = {"tgt_lang": "vi", "take.accent_retry": True}
+    tr = Router(c, profile="final").route("tts.synthesize", facts)
+    assert tr.rule_id is None and tr.chain == ["fake_tts", "fake_tts_exact"]
 
 
 def test_short_vietnamese_lines_go_to_omnivoice(cfg):
@@ -146,8 +144,6 @@ def test_short_vietnamese_lines_go_to_omnivoice(cfg):
     first = next(r for r in cfg.dub.routes["tts.synthesize"] if rule_matches(r, facts))
     assert first.id == "short-line" and first.require == {"duration_control": "exact"}
     assert cfg.providers["omnivoice"].caps.duration_control == "exact"
-    # the accent retry still voices with VieNeu, now from the Vietnamese self-reference
-    assert cfg.providers["vieneu_v3_turbo"].caps.ref_accent
 
 
 def test_op_params_apply_to_their_op_only(cfg):

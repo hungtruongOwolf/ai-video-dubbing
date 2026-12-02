@@ -12,10 +12,12 @@ env: tts2
 impl: dub.providers.tts_vieneu:VieNeuTTS
 impl_version: "2"   # 2: batched lines (infer_batch)
 libs: [vieneu, transformers, torch]
-status: active
-# Loaded when the pod starts (with the other models): loaded on first use, the first lines
-# of a job waited 130-196 s for the model, its graphs, the watermark and the denoiser.
-preload: true
+# A candidate since 2026-12-02: no route picks it any more (the accent retry stopped firing
+# after M15/M16: 0 of 2361 takes of the drama), so its env (tts2) and worker are installed
+# and started only on `dub up --candidates` pods: 1.2 GB of GPU memory and 2.3 GB of RAM
+# back on every other pod. Loaded on first use there (the first lines waited 130-196 s).
+status: candidate
+preload: false
 weights: {hf: pnnbao-ump/VieNeu-TTS-v3-Turbo}
 params:
   model: pnnbao-ump/VieNeu-TTS-v3-Turbo
