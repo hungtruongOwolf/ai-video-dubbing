@@ -198,6 +198,13 @@ DESKTOP_KEY = "ai-dubbing"
 
 def desktop_config_path() -> Path:
     if sys.platform == "win32":
+        # the Microsoft Store / MSIX build keeps its AppData inside its package folder: the
+        # owner's laptop had no %APPDATA%\Claude at all, and its config was here
+        local = Path(os.environ.get("LOCALAPPDATA", ""))
+        for pkg in sorted(local.glob("Packages/Claude_*")):
+            roaming = pkg / "LocalCache" / "Roaming" / "Claude"
+            if roaming.is_dir():
+                return roaming / "claude_desktop_config.json"
         return Path(os.environ["APPDATA"]) / "Claude" / "claude_desktop_config.json"
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Application Support" / "Claude" / (

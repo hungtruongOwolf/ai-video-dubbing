@@ -96,3 +96,14 @@ def test_progress_can_wait_for_the_end_of_a_dub(tmp_path, monkeypatch):
     assert time.monotonic() - t0 < 10  # returned when it ended, not after the minute
     quick = asyncio.run(ms.build().call_tool("dub_progress", {"run_id": run.id}))
     assert json.loads(quick.content[0].text)["state"] == "failed"
+
+
+def test_claude_desktop_from_the_store_keeps_its_config_in_its_package(tmp_path, monkeypatch):
+    monkeypatch.setattr(ms.sys, "platform", "win32")
+    monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Local"))
+    assert ms.desktop_config_path() == tmp_path / "Roaming" / "Claude" / (
+        "claude_desktop_config.json")  # fmt: skip
+    roaming = tmp_path / "Local" / "Packages" / "Claude_pzs8" / "LocalCache" / "Roaming" / "Claude"
+    roaming.mkdir(parents=True)
+    assert ms.desktop_config_path() == roaming / "claude_desktop_config.json"
