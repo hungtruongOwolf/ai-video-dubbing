@@ -617,6 +617,13 @@ class AudioRes(Model):
     dur_ms: int
 
 
+class VoicedRes(Model):
+    """How much of a clean take is voice (dub.ops.phrases.voiced)."""
+
+    voiced_ms: int
+    dur_ms: int
+
+
 class JoinReq(Model):
     """Clips joined into one, with a short silence between them (dub.ops.self_ref)."""
 

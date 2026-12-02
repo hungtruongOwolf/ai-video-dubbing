@@ -117,6 +117,9 @@ class Langpack(Cfg):
     # A comfortable rate for a dub (pauses included): a line that would run faster gets more
     # of its room (timing.comfort); None = the slot as before
     comfort_units_per_s: float | None = None
+    # ...and a voiced rate (pauses left out) the dub's speech is slowed down to (atempo, never
+    # under timing.phrase_rate's floor in all), into the silence after the line; None = off
+    comfort_voiced_per_s: float | None = None
     joiner: str = " "  # "" for zh/ja/th
     # M8: a short line takes longer than its units at the average rate (the onset, the
     # lengthened last syllable). Its planned length is multiplied by short_boost up to

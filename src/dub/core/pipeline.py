@@ -92,6 +92,7 @@ from dub.contracts.v1 import (
     Turn,
     Unit,
     VadReq,
+    VoicedRes,
     VoiceProfileReq,
     VoiceProfiles,
     VoiceRef,
@@ -1127,6 +1128,7 @@ async def run_job(
     # unit id -> each wording voiced for it: variant, length, fill, rate, QA, the decision
     wordings: dict[str, list[dict[str, Any]]] = {}
     phrased: dict[str, PhraseRes] = {}  # lines re-timed to their actor's pauses
+    slowed: dict[str, float] = {}  # lines played slower to a comfortable rate (M16)
     prosody_stats: dict[str, Any] = {}
     phrase_reverted: list[str] = []  # ...whose re-timed take the back-check no longer heard
     levels: dict[str, LineLevel] = {}  # unit id -> its level and the original's (mix gains)
@@ -1497,6 +1499,32 @@ async def run_job(
                         phrased[u.id] = ph
                         pieces = ph.pieces
                         stretched = AudioRes(audio_key=ph.audio_key, dur_ms=ph.dur_ms)
+                if t.comfort and tgt_lp.comfort_voiced_per_s:
+                    # M16: OmniVoice reads ~5.5-5.7 syllables per voiced second, "rushed": a
+                    # faster line is played slower into the silence after it (own half of the
+                    # gap), never under the phrase floor in all
+                    tempo_now = fit.stretch
+                    if pieces:
+                        tempo_now *= (pieces[0][1] - pieces[0][0]) / max(
+                            1, pieces[0][3] - pieces[0][2])  # fmt: skip
+                    vo: VoicedRes = await cx.local(
+                        "audio.voiced", phrase_ops.voiced,
+                        AudioReq(audio_key=stretched.audio_key), VoicedRes, subject=u.id,
+                    )  # fmt: skip
+                    nxt_start = units[i + 1].start_ms if i + 1 < len(units) else u.end_ms + 2000
+                    max_end = min(nxt_start - 120, max(u.end_ms, (u.end_ms + nxt_start) // 2))
+                    slow = phrase_ops.comfort_slowdown(
+                        count_units(text, tgt_lp.speech_unit), vo.voiced_ms,
+                        tgt_lp.comfort_voiced_per_s, tempo_now, stretched.dur_ms,
+                        max(stretched.dur_ms, max_end - fit.start_ms), t.phrase_rate[0],
+                    )  # fmt: skip
+                    if slow < 1.0:
+                        stretched = await cx.local(
+                            "audio.stretch", media_ops.stretch,
+                            StretchReq(audio_key=stretched.audio_key, rate=slow, engine=engine),
+                            AudioRes, subject=u.id,
+                        )  # fmt: skip
+                        slowed[u.id] = slow
                 if qa is not None:
                     qas[u.id] = qa
                     words = _scale(check_words, 1 / max(fit.stretch, 1e-6))
@@ -1507,6 +1535,8 @@ async def run_job(
                             "start_ms": round(phrase_ops.warp(pieces, w.start_ms)),
                             "end_ms": round(phrase_ops.warp(pieces, w.end_ms)),
                         }) for w in words]  # fmt: skip
+                    if u.id in slowed:
+                        words = _scale(words, 1 / slowed[u.id])
                     checks[u.id] = WordTimeline(lang=spec.tgt_lang, words=words)
             if cfg.dub.mix.match_level:  # its level and the original's (gains at the end)
                 levels[u.id] = await cx.local(
@@ -1525,6 +1555,7 @@ async def run_job(
             if pieces:
                 s0, s1, o0, o1 = pieces[0]
                 tempo *= (s1 - s0) / max(1, o1 - o0)
+            tempo *= slowed.get(u.id, 1.0)
             if q.cut_end_db:
                 end_p: EndLevel = await cx.local(
                     "audio.end_level", media_ops.end_level,
@@ -1540,6 +1571,8 @@ async def run_job(
                 flags.append("retake_longer")  # voiced from a retake given more time (M15)
             if u.id in phrased:
                 flags.append("phrases")
+            if u.id in slowed:
+                flags.append("slowed")  # played slower to a comfortable rate (M16)
             return Placement(
                 unit_id=u.id,
                 speaker=u.speaker,

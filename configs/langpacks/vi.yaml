@@ -8,6 +8,10 @@ units_per_s: 4.7               # E7: OmniVoice (cross-lingual clone) loses words
 # planned at 4.7 the drama's lines with a break inside ran at 5.6 syllables per voiced second
 # (p90 6.6) and the owner heard them rushed, with room to spare around them
 comfort_units_per_s: 4.2
+# M16: OmniVoice reads 5.5-5.7 syllables per voiced second whatever length it is given (it
+# lengthens its pauses) or how slow its reference is (experiments/ref_rate.py): a line faster
+# than this is played slower, down to 0.9x in all (the owner's 0.9-1.1), into its silence
+comfort_voiced_per_s: 5.2
 joiner: " "
 # M8 (experiments/short_lines.py, 6 voices x 12 lines): lines of 4-6 syllables were understood
 # 67% of the time at the average rate, 96% at 1.6x, 75% at 2x; 2-3 syllables 19% -> 31-33%

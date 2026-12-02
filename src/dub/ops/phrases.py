@@ -34,7 +34,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from dub.contracts.v1 import PhraseReq, PhraseRes
+from dub.contracts.v1 import AudioReq, PhraseReq, PhraseRes, VoicedRes
 from dub.ops.audio_io import read_wav, write_wav
 from dub.ops.media import run_ffmpeg
 from dub.store.cas import CAS
@@ -235,6 +235,29 @@ def rate_bounds(stretch: float, phrase_rate: tuple[float, float]) -> tuple[float
     s = stretch if stretch > 0 else 1.0
     # never slowed to undo a large speed-up (a 3.4x stretch gave 0.26, past atempo's 0.5)
     return max(0.75, min(1.0, lo / s)), max(1.0, hi / s)
+
+
+def voiced(req: AudioReq, cas: CAS) -> VoicedRes:
+    """The voiced time of a take: its speech regions (take_regions), pauses left out."""
+    audio, sr = read_wav(cas.path(req.audio_key))
+    mono = audio.mean(axis=1) if audio.ndim > 1 else audio
+    regions = take_regions(mono, sr)
+    return VoicedRes(voiced_ms=int(sum(b - a for a, b in regions)),
+                     dur_ms=round(len(mono) * 1000 / sr))  # fmt: skip
+
+
+def comfort_slowdown(units: int, voiced_ms: int, target_per_s: float, tempo_now: float,
+                     dur_ms: int, max_ms: int, floor: float = 0.9) -> float:  # fmt: skip
+    """The atempo factor (< 1 = slower) that brings a take to `target_per_s` units per voiced
+    second: never under `floor` in all (the take's tempo so far included), never longer than
+    `max_ms`; 1.0 when it is slow enough, or when less than 2% would change."""
+    if units <= 0 or voiced_ms <= 0 or dur_ms <= 0:
+        return 1.0
+    rate = units / (voiced_ms / 1000)
+    s = max(floor, floor / max(tempo_now, 1e-6), target_per_s / rate)
+    if dur_ms / s > max_ms:
+        s = dur_ms / max(1, max_ms)
+    return 1.0 if s >= 0.98 else round(s, 3)
 
 
 def take_regions(audio: np.ndarray, sr: int, *, frame_ms: int = 10, below_db: float = 35.0,
