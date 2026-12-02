@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import bisect
 import difflib
+import re
 import unicodedata
 
 from dub.contracts.v1 import Word
@@ -113,10 +114,52 @@ def _levenshtein(a: list[str], b: list[str]) -> int:
     return prev[-1]
 
 
-def cer(ref: str, hyp: str) -> float:
-    """Character error rate, ignoring case, punctuation and spaces (diacritics count)."""
+def _cer(ref: str, hyp: str) -> float:
     r = [c for _, c in _norm_chars(ref, strip_marks=False)]
     h = [c for _, c in _norm_chars(hyp, strip_marks=False)]
     if not r:
         return 0.0 if not h else 1.0
     return _levenshtein(r, h) / len(r)
+
+
+# a number as written: thousands groups ("31,789,000", "1.371"), a decimal part, or digits
+_NUMBER = re.compile(r"\d{1,3}(?:[.,]\d{3})+(?![.,]?\d)|\d+(?:[.,]\d+)?")
+_POINT = {"vi": "phẩy", "en": "point", "es": "coma", "fr": "virgule", "de": "komma"}
+
+
+def spell_numbers(text: str, lang: str) -> str:
+    """The digits of `text` as words of `lang` (num2words), so that "2022" and "hai nghìn lẻ
+    hai mươi hai" compare as the same thing; `text` unchanged when the language or num2words
+    is not there."""
+    if not any(ch.isdigit() for ch in text):
+        return text
+    try:
+        from num2words import num2words
+    except ImportError:
+        return text
+
+    def say(m: re.Match) -> str:
+        s = m.group(0)
+        try:
+            if re.fullmatch(r"\d{1,3}(?:[.,]\d{3})+", s):
+                return " " + num2words(int(re.sub(r"[.,]", "", s)), lang=lang) + " "
+            if "," in s or "." in s:
+                a, b = re.split(r"[.,]", s, maxsplit=1)
+                point = _POINT.get(lang, "point")
+                return f" {num2words(int(a), lang=lang)} {point} {num2words(int(b), lang=lang)} "
+            return " " + num2words(int(s), lang=lang) + " "
+        except (NotImplementedError, ValueError, OverflowError):
+            return s
+
+    return _NUMBER.sub(say, text)
+
+
+def cer(ref: str, hyp: str, lang: str | None = None) -> float:
+    """Character error rate, ignoring case, punctuation and spaces (diacritics count). With
+    `lang`, numbers written in digits on either side are also compared spelled out, and the
+    lower rate counts: the TTS reads "2022" as words while the ASR may write words as digits
+    (M19: lines heard right failed QA at CER 0.27-0.53 over numbers alone)."""
+    raw = _cer(ref, hyp)
+    if not lang or raw == 0.0 or not any(ch.isdigit() for ch in ref + hyp):
+        return raw
+    return min(raw, _cer(spell_numbers(ref, lang), spell_numbers(hyp, lang)))

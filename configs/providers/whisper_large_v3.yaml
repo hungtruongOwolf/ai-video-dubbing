@@ -12,8 +12,10 @@ params:
   revision: edaa852ec7e145841d8ffdb056a99866b5f0a478
   compute_type: float16
   beam_size: 5
-  # M19: speaker turns decoded in batches when the request allows it (subtitles in the picture
-  # correct the words): the drama's 503 turns in 46 s instead of 94 s (experiments/asr_clips.py)
+  # M19: speaker turns decoded in batches when a request asks for it (none does now): the
+  # drama's 503 turns in 46 s instead of 94 s (experiments/asr_clips.py), but worse word
+  # timings in the eval's zh cases (overflow 5 -> 12 on zh-short-drama), so the pipeline asks
+  # for one after another
   clips_batch_size: 16
 limits: {max_concurrency: 32, max_batch: 16}   # batches back-checks only
 license: MIT

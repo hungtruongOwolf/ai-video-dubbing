@@ -21,6 +21,7 @@ dev = [
     "pytest>=8.0",
     "ruff>=0.6",
     "opencc-python-reimplemented==0.1.7",  # dub bench seg: zh in simplified characters
+    "num2words==0.5.14",  # the CER's spelled-out numbers (on the pod: pod/envs/core.txt)
 ]
 # Laptop side: read subtitles burned into the picture (dub.hardsubs_ocr). Not needed on the pod.
 ocr = [

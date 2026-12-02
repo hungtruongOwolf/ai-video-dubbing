@@ -196,9 +196,10 @@ def judge(
     dur_ms: int | None = None,
     particles: list[list[str]] | None = None,
     end_rise: float | None = None,
+    lang: str | None = None,
 ) -> QaResult:
     heard = fold_particles(text, join_words(words, joiner), particles)
-    c = cer(text, heard)
+    c = cer(text, heard, lang)  # numbers spelled out on both sides (M19)
     tail = tail_heard(text, heard)
     ratio = None
     closest = None

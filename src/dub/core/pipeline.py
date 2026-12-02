@@ -329,8 +329,10 @@ async def run_job(
                 audio_key=media.a16k_key,
                 lang=src_lang,
                 clips=segment_ops.turn_clips(diar.turns, media.duration_ms),
-                # M19: batched when the subtitles in the picture correct the words (below)
-                batch_clips=bool(spec.hardsubs) and base_lang(src_lang) == "zh",
+                # M19: decoded one after another. Batched (twice as fast) under subtitles, the
+                # eval's zh cases got worse word timings: zh-short-drama overflow 5 -> 12, onset
+                # p95 90 -> 200 ms, zh-drama likeness 0.799 -> 0.707 (same code otherwise)
+                batch_clips=False,
             ),
         )
     asr_words = segment_ops.normalize_words(
@@ -717,6 +719,7 @@ async def run_job(
             dur_ms=clip16.dur_ms,
             particles=tgt_lp.final_particles,
             end_rise=end,
+            lang=base_lang(spec.tgt_lang),
         )
         if lid is not None and base_lang(lid.lang) == base_lang(src_lang):
             res.mark_foreign(lid.lang)
@@ -1925,6 +1928,7 @@ async def run_job(
             cer(
                 p.text,
                 qa_ops.fold_particles(p.text, backcheck_text[p.unit_id], tgt_lp.final_particles),
+                base_lang(spec.tgt_lang),
             ),
             3,
         )  # fmt: skip
@@ -2928,7 +2932,7 @@ async def _self_refs(
         words = qa_ops.plausible(chk.words, c16.dur_ms, text, lp.speech_unit, lp.joiner)
         c = selfref_ops.Candidate(
             text=text, audio_key=tr.audio_key, dur_ms=tr.dur_ms,
-            cer=round(min(1.0, cer(text, join_words(words, lp.joiner))), 3),
+            cer=round(min(1.0, cer(text, join_words(words, lp.joiner), tgt)), 3),
         )  # fmt: skip
         if li is not None and li.lang_probs:
             c.p_lang = round(li.lang_probs.get(tgt, 0.0), 4)

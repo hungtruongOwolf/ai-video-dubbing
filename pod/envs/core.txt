@@ -1,1 +1,4 @@
 # dubd itself: only this package and its light dependencies (pydantic, pyyaml, numpy).
+# M19: numbers spelled out before the back-check's CER (dub.ops.align.cer lang=). Here and
+# not in pyproject.toml: a pyproject change reinstalls every worker env.
+num2words==0.5.14
