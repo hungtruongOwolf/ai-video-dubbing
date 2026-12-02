@@ -15,6 +15,9 @@ params:
   # 0.011 -> 0.015, likeness 0.823 -> 0.79; the owner rated them blind 4.81 (32) / 4.86 (16)
   # / 4.53 (8 steps), 16 never below 32 on any of 14 lines (kit nghe-toc-do)
   num_step: 16
+  # M19: the backbone's KV cache, unused by OmniVoice's decoding, off: 64 lines 13.9 -> 12.5 s,
+  # CER 0.014 / 0.013, likeness 0.791 / 0.790 (experiments/tts_ab.py omni vs omni_nocache)
+  llm_cache: false
 caps:
   langs: "*"
   duration_control: exact

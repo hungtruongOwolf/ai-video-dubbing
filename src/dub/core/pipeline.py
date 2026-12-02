@@ -330,6 +330,8 @@ async def run_job(
                 audio_key=media.a16k_key,
                 lang=src_lang,
                 clips=segment_ops.turn_clips(diar.turns, media.duration_ms),
+                # M19: batched when the subtitles in the picture correct the words (below)
+                batch_clips=bool(spec.hardsubs) and base_lang(src_lang) == "zh",
             ),
         )
     asr_words = segment_ops.normalize_words(

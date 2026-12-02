@@ -122,7 +122,11 @@ class FasterWhisperASR:
             extra["clip_timestamps"] = [round(t / 1000, 3) for c in req.clips for t in c]
         # batch_size: the whole file (kept sequential since M5: segmentation F1 0.805 -> 0.790);
         # clips_batch_size: the speaker turns, each decoded on its own either way
-        batch_clips = bool(req.clips) and int(p.get("clips_batch_size", 0)) > 0
+        batch_clips = (
+            bool(req.clips)
+            and (req.batch_clips or bool(p.get("batch_all_clips", False)))
+            and int(p.get("clips_batch_size", 0)) > 0
+        )
         batch_size = int(p.get("clips_batch_size" if batch_clips else "batch_size", 0))
         if batch_size > 0 and op == "asr.transcribe" and (not req.clips or batch_clips):
             # M5: VAD chunks of <= 30 s decoded in batches (BatchedInferencePipeline). M19: the

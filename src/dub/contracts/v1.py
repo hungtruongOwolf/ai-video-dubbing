@@ -119,6 +119,9 @@ class TranscribeReq(Model):
     # Only the spoken language (Whisper: one encoder pass on the first 30 s), no words: the
     # accent check of every take needs no more.
     detect_only: bool = False
+    # M19: the clips may be decoded in batches (twice as fast; CER against the subtitles 0.169
+    # -> 0.176 on the drama), asked when subtitles in the picture will correct the words
+    batch_clips: bool = False
 
 
 class BoundaryReq(Model):

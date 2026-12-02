@@ -42,7 +42,7 @@ def main() -> None:
         t0 = time.time()
         res = run_worker("asr", a.provider, "asr.transcribe",
                          {"audio_key": key, "lang": a.lang, "clips": clips},
-                         {"clips_batch_size": bs})  # fmt: skip
+                         {"clips_batch_size": bs, "batch_all_clips": bs > 0})  # fmt: skip
         secs = round(time.time() - t0, 1)
         words = res["words"]
         per = [" ".join(w["w"] for w in words if s <= w["start_ms"] < e) for s, e in clips]
