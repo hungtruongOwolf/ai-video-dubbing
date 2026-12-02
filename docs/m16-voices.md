@@ -259,3 +259,40 @@ under the peak - 35 dB); the longest K as the K full stops, the next as the comm
 Job measures across the three runs: QA failed 10 / 10 / 10, CER p95 0.105 / 0.100 / 0.100,
 likeness 0.823 / 0.835 / 0.840, overflow 3 / 3 / 3, onset p95 150 ms throughout, same top
 emotion 0.184 / 0.235 / 0.243.
+
+### What was kept (final, 2026-12-02)
+
+The comfortable exact length (`comfort_units_per_s`) and the average-rate slowest bound were
+reverted after the eval gate: both barely slowed the speech (OmniVoice spends extra time on
+pauses) and their longer takes started lines up to 200 ms ahead of the actor (isolated on
+en-address: onset p95 200 ms with `timing.comfort`, 120 ms without; emotion lines and kept
+breaks did not move it). What slows the speech is the **slowdown after placement**: a take
+faster than the langpack's `comfort_voiced_per_s` (vi 5.2 syllables per voiced second) is
+played slower with atempo, at the actor's pace when above 1, never under 0.9x in all
+(`timing.phrase_rate`), never past its own half of the gap after it, and dropped when it
+would end the take at full voice (`dub.ops.phrases.comfort_slowdown`, flag `slowed`).
+`experiments/ref_rate.py` showed a slower reference does not help (5.75 -> 5.66).
+
+The 38-minute drama, the video delivered after the emotion references (dub-m16) against the
+final one (dub-m16b): kept breaks, emotion references per line, the slowdown (125 lines).
+
+| | dub-m16 | dub-m16b |
+|---|---|---|
+| QA failed | 10 | 10 |
+| CER p95 | 0.105 | 0.100 |
+| likeness p50 | 0.825 | 0.831 |
+| cut off | 8 | 6 |
+| tempo under 0.9 / over 1.1 | 4 / 3 | 3 / 3 |
+| overflow / onset p95 | 3 / 150 ms | 3 / 150 ms |
+| same top emotion as the source | 0.199 | **0.235** |
+| pauses the phrase step shortened | 208 | 110 |
+| full-stop pause p50 / p25 (the actor: 800 / 540) | 655 / 420 | 640 / 460 |
+| full-stop pauses under 200 ms | 8.7% | 2.5% |
+| comma pause p50 (the actor: 505) | 275 | **400** |
+| syllables per voiced second p50 / p90 | 5.45 / 6.45 | 5.39 / 6.15 |
+
+`dub eval` (FAIL by 2, accepted as trade-offs, baseline saved): en-address one more line ending
+at full voice (from the kept breaks, isolated; none more on the drama) and zh-cartoon likeness
+0.575 -> 0.541 (10 lines, 5 voiced from a line-emotion reference: the likeness the owner traded
+for emotion); better: QA failed on zh-interview 3 -> 2 and the short drama 5 -> 4, CER p95
+0.174 -> 0.163 and 0.300 -> 0.200, ja cut-offs 1 -> 0.
