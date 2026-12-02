@@ -1149,6 +1149,7 @@ async def run_job(
     emo_retaken: dict[str, dict[str, Any]] = {}  # clear-emotion lines given more takes (M18)
     rushed: dict[str, dict[str, Any]] = {}  # rushed lines voiced from their short wording too
     rewrite_checks: dict[str, str] = {}  # line -> kept | corrected | lost (M18)
+    rewrite_reverted: list[str] = []  # rewritten before voicing, heard wrong: the old wording
     prosody_stats: dict[str, Any] = {}
     phrase_reverted: list[str] = []  # ...whose re-timed take the back-check no longer heard
     levels: dict[str, LineLevel] = {}  # unit id -> its level and the original's (mix gains)
@@ -1287,6 +1288,7 @@ async def run_job(
                 # than a line that runs a little into the pause
                 short = count_units(text, tgt_lp.speech_unit) <= NO_REWRITE_UNITS
                 rewritable = profile.llm_rewrite and not ue.is_protected(u.id) and not short
+                unwritten = None  # the wording a rewrite before voicing replaced (M18)
                 if rewritable and engine_exact(u):
                     while rewrites < profile.max_rewrites:
                         planned = planned_fit(u, pred, prev, nxt, text)
@@ -1296,6 +1298,7 @@ async def run_job(
                         new = await rewrite(text, planned.rate)
                         if new is None:
                             break
+                        unwritten = unwritten or (text, variant, pred)
                         text, variant, pred = new, "rewrite", predict_for(u, new)
 
                 async def one_take(text: str, pred: int, k: int, longer: float = 1.0,
@@ -1560,6 +1563,18 @@ async def run_job(
                 while True:
                     best = await voice(text, pred)
                     fit = fit_of(best, text, pred)
+                    if unwritten is not None and best[0] is not None and not best[0].passed:
+                        # M18: a line rewritten before voicing and heard wrong (a corrected
+                        # rewrite cut off on two eval lines) is voiced from the wording it
+                        # replaced, kept when that one is heard right: fast beats misheard
+                        o_text, o_variant, o_pred = unwritten
+                        unwritten = None
+                        o_best = await voice(o_text, o_pred)
+                        if o_best[0] is not None and o_best[0].passed:
+                            note("rewrite", text, best, fit, "left: misheard")
+                            text, variant, pred, best = o_text, o_variant, o_pred, o_best
+                            fit = fit_of(best, text, pred)
+                            rewrite_reverted.append(u.id)
                     if before_rewrite is not None and _worse_rewrite(before_rewrite[3][0], best[0]):
                         # a shorter wording that the back-check no longer hears right does not
                         # replace a take that was only fast ("Vú nuôi vất vả à?" failed QA
@@ -1966,6 +1981,8 @@ async def run_job(
     if rewrite_checks:
         for k in ("kept", "corrected", "lost"):
             metrics[f"rewrite_{k}"] = sum(1 for v in rewrite_checks.values() if v == k)
+    if rewrite_reverted:
+        metrics["rewrite_reverted"] = len(rewrite_reverted)
     metrics.update({f"speakers_{k}": v for k, v in speaker_stats.items()
                     if k not in ("names", "kinds", "auto_original", "unsure_spans")})  # fmt: skip
     if "auto_original" in speaker_stats:
