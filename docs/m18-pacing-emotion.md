@@ -1,0 +1,142 @@
+# M18: pauses at full stops, rushed lines, emotion retakes, and the open items
+
+On 2026-12-02 the owner heard the M16 video (dub-m16b) and said it was better; a little more
+would be welcome, and every item still open should be done. This milestone does the pacing
+and emotion work that the M16 numbers pointed at, and goes through the open items of M14-M17.
+
+All numbers are from the 38-minute drama (503 units, 484 voiced), dubbed twice from the same
+translations: M18 off (`--param dub.timing.pause_lengthen=false --param
+dub.timing.rushed_short=false --param dub.voice.emotion_retakes=0 --param
+dub.translate.check_rewrite=false`; identical to dub-m16b on every measure) and M18 on.
+Pauses and speech rate are measured on the final takes by `experiments/pauses.py` (the 197
+lines with a break inside).
+
+## What M16 left
+
+| | the actor | dub-m16b |
+|---|---|---|
+| full-stop pause p50 / p25 | 800 / 540 ms | 640 / 460 ms |
+| full-stop pauses under 200 ms | 1.3% | 2.5% |
+| comma pause p50 | 505 ms | 400 ms |
+| syllables per voiced second p50 / p90 | | 5.39 / 6.15 |
+| clear-emotion lines heard in the source's emotion | | 32 of 136 |
+
+Of the 136 lines with a clear emotion (emotion2vec, a class other than neutral at p >= 0.5),
+the dub was heard **neutral** on 68: sad 19 of 34, angry 17 of 28, surprised 10 of 19. The
+dub's probability of the source's emotion was 0.007 at the median. The dub is heard "happy"
+more often than the source (93 lines against 61), so emotion2vec has some bias on Vietnamese,
+but the flat sad and angry lines are the dub's.
+
+## The changes
+
+**Pauses lengthened at text breaks** (`timing.pause_lengthen`, `dub.ops.phrases.lengthen_pauses`).
+The take's longest silences at its text's breaks (as many as the line has full stops, then
+commas; `split_breaks`) are lengthened to the langpack's `pause_stop_ms` / `pause_comma_ms`
+(vi 600 / 400 ms) by inserting silence at their quietest 10 ms. The time comes from the
+line's own half of the gap after it, shared with the M16 slowdown, which now runs after it.
+A silence under 120 ms is not taken for a pause. The back-check's words move with the
+inserted silences (`shifted`).
+
+**Rushed lines from their checked short wording** (`timing.rushed_short`). A take of the
+full wording faster than the langpack's `rushed_voiced_per_s` (vi 6.2 syllables per voiced
+second, at the actor's pace when he is faster than usual) is voiced from its short wording
+too. Every short wording has been checked by the LLM against the full one since M14
+(`mt.check_short`: one that loses meaning was replaced by the checker's corrected wording or
+by the full one), so the short one says the same. It is kept when it is heard right (or the
+full one was not), does not overrun, and speaks at least 0.3 syllables per second slower.
+
+**Emotion retakes** (`voice.emotion_retakes`). A line with a clear emotion whose take
+emotion2vec hears with p(that emotion) < 0.3 gets 2 more takes at once, in the line's own
+voice (its delivery clip in its emotion, M16; `synth_request(same_voice=True)`), other seeds.
+The take heard most in the emotion is kept among those that pass the QA gate, when it gains
+at least 0.15.
+
+**Rewrites checked for meaning** (`translate.check_rewrite`). A fast line shortened while
+voicing (`mt.rewrite`) was checked for its forms of address only. It now goes through the
+same check as the short wordings. A rewrite that loses meaning takes the checker's corrected
+wording, if that is shorter and keeps the forms of address. Otherwise the line keeps its
+wording: it is sped up, or runs into its pauses.
+
+**A cut inside the fade** (`phrases.align`). The re-timed take's buffer was sized for the
+air after the voice at 1.2x. A take slowed below 0.83x was cut inside its fade-out, and the
+line ended at full voice. The buffer is now as long as its pieces. No drama line had hit it
+(M18 off is identical to dub-m16b).
+
+## Results
+
+| | dub-m16b / M18 off | M18 |
+|---|---|---|
+| full-stop pause p50 / p25 (the actor: 800 / 540) | 640 / 460 ms | 660 / **620** ms |
+| full-stop pauses under 200 ms (the actor: 1.3%) | 2.5% | **1.3%** |
+| comma pause p50 (the actor: 505) | 400 ms | **440** ms |
+| syllables per voiced second p50 / p90 | 5.39 / 6.15 | 5.38 / 6.15 |
+| clear-emotion lines heard in the source's emotion | 32 of 136 | **41** of 136 |
+| ...heard neutral | 68 | 64 |
+| same top emotion (all lines) / emotion cosine | 0.235 / 0.155 | **0.301** / 0.172 |
+| QA failed / CER p95 | 10 / 0.100 | 10 / 0.100 |
+| likeness p50 | 0.831 | 0.824 |
+| cut off / overflow / tempo over 1.1 | 6 / 3 / 3 | 6 / 3 / 3 |
+| onset p95 | 150 ms | 139 ms |
+
+- Pauses: 102 pauses on 79 lines lengthened, +160 ms at the median. The shortest full-stop
+  pauses are now the actor's (p25 620 ms against 540; under 200 ms at his 1.3%). The speech
+  rate did not rise, although the pauses take part of the room the slowdown used.
+- Rushed lines: 30 lines were above 6.2. On 21 of them the short wording was kept. The 8 of
+  these with a break inside went 6.1 -> 5.9 syllables per voiced second. The other 9 had
+  short wordings that were not slower or not heard right.
+- Emotion: 101 lines were retaken and 19 kept a retake. Likeness fell by 0.007 at the
+  median. The owner has twice traded likeness for emotion by ear (M16 kits: 3.73 -> 4.75,
+  4.71 -> 4.88).
+- Rewrites: of 44 checked, 35 kept the meaning, 5 were corrected and 4 lost it. Those 4 kept
+  their wording.
+
+The speech rate's tail (p90 6.15) barely moved. OmniVoice reads at 5.5-5.9 syllables per
+voiced second whatever it is given (M16), so a faster line is one whose wording is long for
+its time. Only shorter wordings move it further.
+
+`dub eval` (8 cases), first run: FAIL by 2, one more cut-off each on ja-conversation and
+zh-short-drama. Both lines had a rewrite that the meaning check corrected, and the corrected
+wording's take failed QA, cut off at its end. The fix follows the rule used after voicing
+(`_worse_rewrite`): a line rewritten before voicing and heard wrong is voiced from the
+wording it replaced, and kept when that one is heard right. A fast line beats a misheard one
+(metric `rewrite_reverted`).
+
+Second run: zh-short-drama is back to the baseline. ja-conversation keeps its extra cut-off:
+"デジタル庁ができたのも多分", half a sentence in a 1.54 s slot. Its rewrite lost meaning, the
+corrected wording was cut off, and the full wording is heard right but plays at 1.30x and
+still ends at full voice. Accepted (FAIL by 1) as the price of meaning first, and the
+baseline was saved. Better: ja-conversation tempo under 0.9, 1 -> 0. The other cases are
+unchanged. No drama line took this path: the final drama re-run hit the cache on every call.
+
+## The open items of M14-M17
+
+| Item | Now |
+|---|---|
+| Rewrites not meaning-checked (M14) | done (above) |
+| Emotion in the QA gate (M15) | done as emotion retakes (above) |
+| Claude Desktop (M17: "not installed") | it was installed, from the Microsoft Store: the MSIX build keeps its config in `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude`. `dub mcp --install-desktop` now finds it. The server was added and started with Desktop's exact command (9 tools) |
+| Whisper's "by bwd6" costing ~3 min of retries per run (M14) | gone: since the line is kept as background without a subtitle (M15), the translation step of a cached drama run takes about a minute (60-68 s, the self-references included) |
+| One more cut-off on the eval's en-address (M16) | in the baseline since M16 (accepted then); a related bug was found and fixed (the cut inside the fade above) |
+| Lines on screen or off it (M14) | measured, not wired (below) |
+| ChatGPT (M17) | not done: ChatGPT reaches MCP servers only over HTTPS from the internet, so the laptop's server, which spends the owner's Runpod money, would have to be exposed to it |
+| Back-to-back dialogue with no time to spare (M14) | unchanged: no wording or timing gives time that is not there |
+| The short-wording checker rejecting a harmless short (M14, once) | unchanged: rare, and the line is then voiced from its full wording |
+
+### On screen or off it
+
+`experiments/on_screen.py` (laptop; MediaPipe's face landmarker, Apache-2.0) looks for a
+speaking mouth in each line: faces tracked across 6 frames per second, a mouth "speaking"
+when its jawOpen moves more than the 90th percentile of faces in stretches with no speech
+(threshold 0.016). On the drama it called 307 of 484 lines off screen. By eye, 7 of 8
+sampled "off-screen" lines show the speaker's face talking. In 4 of them the landmarker
+found no face; in 4 jawOpen barely moved (0.0005-0.010) on mouths that do. Giving those
+lines more room would move a visible mouth out of sync. The idea needs an active-speaker
+model (face plus voice), not a mouth-opening threshold, and the drama keeps its speakers on
+screen most of the time. Not wired. MediaPipe also stops on a non-ASCII path ("Kiếm tiền"):
+the model is read from memory and the script runs from an ASCII directory.
+
+## Listening kit
+
+`video gốc/nghe-m18/nghe-m18.html`: 14 lines blind, dub-m16b against M18, each take rated
+1-5, 2 repeats. 10 lines have lengthened pauses, 4 were slowed, 2 were retaken for emotion,
+2 took the short wording. The key is in `dub-workspace/kits/nghe-m18.key.json`.
