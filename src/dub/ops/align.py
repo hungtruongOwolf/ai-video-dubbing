@@ -125,18 +125,28 @@ def _cer(ref: str, hyp: str) -> float:
 # a number as written: thousands groups ("31,789,000", "1.371"), a decimal part, or digits
 _NUMBER = re.compile(r"\d{1,3}(?:[.,]\d{3})+(?![.,]?\d)|\d+(?:[.,]\d+)?")
 _POINT = {"vi": "phẩy", "en": "point", "es": "coma", "fr": "virgule", "de": "komma"}
+# Whisper sometimes writes a space before a thousands separator ("1 ,371", "496 ,021 ,000")
+_GROUP_GAP = re.compile(r"(?<=\d)\s+(?=[.,]\d{3}(?!\d))")
+# a conjunction num2words puts in that people often leave out: "three hundred and seventy-one"
+# (British) against "three hundred seventy-one" (American)
+_OPTIONAL_CONJ = {"en": re.compile(r"\band\b")}
 
 
-def spell_numbers(text: str, lang: str) -> str:
+def spell_numbers(text: str, lang: str, *, conj: bool = True) -> str:
     """The digits of `text` as words of `lang` (num2words), so that "2022" and "hai nghìn lẻ
     hai mươi hai" compare as the same thing; `text` unchanged when the language or num2words
-    is not there."""
+    is not there. `conj=False` leaves out the optional conjunction ("and" in English)."""
     if not any(ch.isdigit() for ch in text):
         return text
     try:
-        from num2words import num2words
+        from num2words import num2words as _n2w
     except ImportError:
         return text
+    drop = None if conj else _OPTIONAL_CONJ.get(lang)
+
+    def num2words(n: int, lang: str) -> str:
+        words = _n2w(n, lang=lang)
+        return drop.sub(" ", words) if drop else words
 
     def say(m: re.Match) -> str:
         s = m.group(0)
@@ -151,7 +161,7 @@ def spell_numbers(text: str, lang: str) -> str:
         except (NotImplementedError, ValueError, OverflowError):
             return s
 
-    return _NUMBER.sub(say, text)
+    return _NUMBER.sub(say, _GROUP_GAP.sub("", text))
 
 
 def cer(ref: str, hyp: str, lang: str | None = None) -> float:
@@ -162,4 +172,8 @@ def cer(ref: str, hyp: str, lang: str | None = None) -> float:
     raw = _cer(ref, hyp)
     if not lang or raw == 0.0 or not any(ch.isdigit() for ch in ref + hyp):
         return raw
-    return min(raw, _cer(spell_numbers(ref, lang), spell_numbers(hyp, lang)))
+    forms = (True, False) if lang in _OPTIONAL_CONJ else (True,)
+    return min(
+        raw,
+        *(_cer(spell_numbers(ref, lang, conj=c), spell_numbers(hyp, lang, conj=c)) for c in forms),
+    )

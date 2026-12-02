@@ -69,3 +69,17 @@ vectorised FFT YIN).
 | A full-length WAV of the dub (≈105 MB per 38 minutes) was stored for every run, read only by the mastering | `audio.export` joins the tiles into a temporary file and masters it; only the .m4a is stored | 96 such WAVs held 10.1 GB of the 80 GB volume |
 | The pod's job database lived in /tmp: a video dubbed on an earlier pod could not be forgotten (0 results found) | each job folder keeps its call keys (`calls.txt`) on the volume | |
 | The idle watchdog did not count a running clean-up | it does | |
+
+## What the measurements kept and dropped
+
+Runs A and B (RTX 5090, $1.39/h; the PRO 4500 was out of stock), and `dub eval` with
+`--param` (new) for one-setting A/Bs on the same translations:
+
+| Change | Result | Kept? |
+|---|---|---|
+| Self-references in rounds of 4 (B against A, same translations) | TTS calls 2022 -> 1776 (-12%), but likeness p50 0.843 -> 0.832 and QA failed 8 -> 14: the pair picked from fewer candidates is worse | no (`self_ref_rounds: 0`) |
+| 16 against 32 OmniVoice steps (eval, same translations) | cut-offs 7 / 7, QA failed 16 / 18, likeness higher at 16 on 5 of 8 cases | yes (16) |
+| Speaker turns decoded in batches (eval zh cases, same code otherwise) | zh-short-drama overflow 5 -> 12, onset p95 90 -> 200 ms, zh-drama likeness 0.799 -> 0.707 | no (one after another) |
+| The back-check's CER with numbers spelled out (num2words) | the eval's "regressions" on ja-conversation (CER p95 0.274) and vi-documentary (0.371) were lines heard right: "năm 2022" read as "hai nghìn không hai mươi hai", the English ASR writing "31,789,000" for "Thirty-one million..." (0.53 -> 0.05). The next eval still failed two vi-documentary lines at CER 0.21: Whisper had written "1 ,371" and "31 ,789 ,000" (a space before each separator) and num2words says "three hundred and seventy-one" where the text says "three hundred seventy-one"; both are now read either way (CER 0.21 -> under 0.05) | yes |
+| Speaker windows in parallel from a cast read first | built, off (`--param claude_cli.parallel_windows_speakers=true`); attribution quality to measure against the drama's hand labels | not yet |
+| Two GPUs (TTS alone on GPU 0) | built (`gpu_count`, `DUB_GPU_COUNT`) | not yet measured |
