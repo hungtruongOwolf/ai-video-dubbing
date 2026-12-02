@@ -70,6 +70,7 @@ JOB_FILES = {
 }
 _ID = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
 _KEY = re.compile(r"^[0-9a-f]{32}(\.[A-Za-z0-9]{1,8})?$")
+_JOB = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,119}$")  # a job folder's name
 
 
 def overrides_for(cfg: Config, use: list[str], fake: bool) -> list[tuple[str, list[str]]]:
@@ -489,6 +490,31 @@ def make_handler(srv: DubServer):
                     return self._mp3(data)
                 if parts == ["jobs"]:
                     return self._json(200, {"job_id": srv.jobs.submit(body)})
+                if parts == ["forget"]:
+                    # a finished video's audio, deleted from the volume (dub run, M18)
+                    jobs, keys = list(body.get("jobs") or []), list(body.get("keys") or [])
+                    if not jobs or not all(isinstance(j, str) and _JOB.match(j) for j in jobs):
+                        return self._json(400, {"error": "bad job names"})
+                    if not all(isinstance(k, str) and _KEY.match(k) for k in keys):
+                        return self._json(400, {"error": "bad key"})
+                    if srv.jobs.running():
+                        return self._json(409, {"error": "a job is running; try again later"})
+                    if srv.gc_state["status"] == "running":
+                        return self._json(409, {"error": "a clean-up is running"})
+                    dry = bool(body.get("dry_run"))
+                    srv.gc_state = {"status": "running"}
+
+                    def forget() -> None:
+                        from dub.store.gc import forget_jobs
+
+                        try:
+                            rep = forget_jobs(srv.ws, jobs, extra_keys=keys, dry_run=dry)
+                            srv.gc_state = {"status": "done", "report": rep.as_dict()}
+                        except Exception as e:  # noqa: BLE001 - reported to the poller
+                            srv.gc_state = {"status": "error", "error": str(e)}
+
+                    threading.Thread(target=forget, daemon=True).start()
+                    return self._json(202, srv.gc_state)
                 if parts == ["gc"]:
                     if srv.jobs.running():
                         return self._json(409, {"error": "a job is running; try again later"})

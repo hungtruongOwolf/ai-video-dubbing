@@ -121,6 +121,36 @@ def test_eviction_forgets_old_audio_results_but_keeps_text_results(tmp_path):
     assert ws.memo.get("a" * 64) is None and ws.memo.get("b" * 64) is not None
 
 
+def test_forget_jobs_deletes_one_videos_audio_and_keeps_text_and_shared_results(tmp_path):
+    from dub.store import Workspace
+    from dub.store.gc import forget_jobs
+
+    ws = Workspace.open(tmp_path / "ws")
+    src = ws.cas.put_bytes(b"source audio", ".m4a")  # uploaded, no result points to it
+    stem = ws.cas.put_bytes(b"RIFF stem", ".wav")
+    take = ws.cas.put_bytes(b"RIFF take", ".wav")
+    shared = ws.cas.put_bytes(b"RIFF shared", ".wav")
+    other = ws.cas.put_bytes(b"RIFF other video", ".wav")
+    ws.memo.put("s" * 64, {"op": "audio.separate", "result": {"vocals_key": stem}})
+    ws.memo.put("t" * 64, {"op": "tts.synthesize", "result": {"audio_key": take}})
+    ws.memo.put("m" * 64, {"op": "mt.translate", "result": {"items": [{"target": "xin chào"}]}})
+    ws.memo.put("h" * 64, {"op": "audio.embed", "result": {"audio_key": shared}})
+    ws.memo.put("o" * 64, {"op": "tts.synthesize", "result": {"audio_key": other}})
+    rows = [("vid", "s" * 64), ("vid", "t" * 64), ("vid", "m" * 64), ("vid", "h" * 64),
+            ("eval-case", "h" * 64), ("other", "o" * 64)]  # fmt: skip
+    ws.db.add_spans([(j, "op", "p", None, k, 0, 0.0, 1.0) for j, k in rows])
+    (ws.root / "jobs" / "vid").mkdir(parents=True)
+    (ws.root / "jobs" / "vid" / "units.json").write_text("[]", encoding="utf-8")
+    dry = forget_jobs(ws, ["vid"], extra_keys=[src], dry_run=True)
+    assert dry.evicted == 2 and dry.deleted == 3 and ws.cas.exists(stem)
+    rep = forget_jobs(ws, ["vid"], extra_keys=[src])
+    assert rep.evicted == 2 and rep.deleted == 3
+    assert not any(ws.cas.exists(k) for k in (src, stem, take))
+    assert ws.cas.exists(shared) and ws.cas.exists(other)  # another job used them
+    assert ws.memo.get("m" * 64) is not None and ws.memo.get("h" * 64) is not None
+    assert ws.memo.get("s" * 64) is None and not (ws.root / "jobs" / "vid").exists()
+
+
 def test_pinned_library_versions_are_part_of_the_provider_version(tmp_path):
     from dub.core.config import ProviderManifest
     from dub.core.ctx import _env_pins, _impl_version

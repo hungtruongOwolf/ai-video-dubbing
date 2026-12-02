@@ -62,9 +62,12 @@ class GcReport:
         }
 
 
-def referenced_keys(ws: Workspace) -> set[str]:
+def referenced_keys(ws: Workspace, skip: frozenset[str] | set[str] = frozenset()) -> set[str]:
+    """CAS keys some stored result (or sources.json) points to; `skip`: memo entries left out."""
     keys: set[str] = set()
     for f in ws.memo.root.glob("*/*.json"):
+        if f.stem in skip:
+            continue
         try:
             keys.update(cas_keys(json.loads(f.read_text(encoding="utf-8")).get("result")))
         except (OSError, json.JSONDecodeError):
@@ -91,6 +94,56 @@ def evict(ws: Workspace, older_than_s: float, rep: GcReport, dry_run: bool = Fal
             rep.evicted += 1
         except (OSError, json.JSONDecodeError) as e:
             rep.errors.append(f"memo {f.name}: {e}")
+
+
+def forget_jobs(
+    ws: Workspace, job_ids: list[str], *, extra_keys: list[str] = (), dry_run: bool = False
+) -> GcReport:
+    """Everything a video's jobs left in this workspace that no other job uses: their stored
+    results that point to files (stems, takes, tiles, mixes) and those files, the `extra_keys`
+    (the uploaded source audio) and the job folders. The owner (2026-12-02): "once a video is
+    done, delete it from the pod and keep the final video on the laptop, so it takes no
+    space". Results without files (transcripts, segmentations, translations: small, and the
+    LLM ones cost a call) are kept: the video dubbed again recomputes its audio only. Keys
+    another job also used stay (an eval case cut from the same video keeps its cache)."""
+    import shutil
+
+    rep = GcReport()
+    files: set[str] = {k for k in extra_keys if k}
+    dropped: set[str] = set()
+    for key in ws.db.job_only_keys(job_ids):
+        entry = ws.memo.get(key)
+        if entry is None:
+            continue
+        refs = cas_keys(entry.get("result"))
+        if not refs:
+            continue  # no files behind it: cheap to keep, maybe costly to redo
+        dropped.add(key)
+        files.update(refs)
+        if not dry_run:
+            ws.memo.delete(key)
+        rep.evicted += 1
+    keep = referenced_keys(ws, skip=dropped)
+    for k in sorted(files - keep):
+        path = ws.cas.path(k)
+        try:
+            if path.is_file():
+                size = path.stat().st_size
+                if not dry_run:
+                    path.unlink()
+                rep.deleted += 1
+                rep.freed_bytes += size
+        except OSError as e:
+            rep.errors.append(f"{k}: {e}")
+    for job_id in job_ids:
+        d = ws.root / "jobs" / job_id
+        if job_id and "/" not in job_id and "\\" not in job_id and job_id not in (".", "..") \
+                and d.is_dir():  # fmt: skip
+            rep.freed_bytes += sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
+            if not dry_run:
+                shutil.rmtree(d, ignore_errors=True)
+    rep.kept = len(files & keep)
+    return rep
 
 
 def collect(

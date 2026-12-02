@@ -61,6 +61,7 @@ class RunOutput:
     cache_hits: int
     warnings: list[str] = field(default_factory=list)
     redone: dict[str, int] = field(default_factory=dict)
+    input_key: str | None = None  # the source audio uploaded to the pod (remote runs)
 
 
 _FILES_LOCK = threading.RLock()  # several videos at once write the same workspace files
@@ -262,8 +263,32 @@ def _run_remote(
         dub_audio=dub_audio, tgt_srt=tgt_srt, src_srt=src_srt, tiles=r.get("tiles", []),
         remote=True, calls=r["calls"], cache_hits=r["cache_hits"],
         warnings=r.get("warnings", []),
-        redone=r.get("redone", {}),
+        redone=r.get("redone", {}), input_key=spec.audio_key,
     )  # fmt: skip
+
+
+def forget_on_pod(outs: list[RunOutput], ws: Workspace,
+                  log: Callable[[str], None] = print) -> dict | None:  # fmt: skip
+    """Delete these finished videos' audio from the pod (its network volume): the owner
+    (2026-12-02) wants each video deleted from the pod once it is done, its final video kept on
+    the laptop. Their translations and transcripts stay on the pod (small; a video dubbed again
+    redoes its audio only). `dub run --keep-on-pod` keeps everything, for a re-render soon."""
+    from dub import remote
+
+    outs = [o for o in outs if o.remote]
+    state = remote.PodState.load(ws.root) if outs else None
+    if state is None:
+        return None
+    try:
+        rep = remote.Dubd(state.url, state.token).forget(
+            sorted({o.job_id for o in outs}), sorted({o.input_key for o in outs if o.input_key})
+        )
+    except remote.RemoteError as e:
+        log(f"[laptop] the video's files stay on the pod (dub gc --remote frees them): {e}")
+        return None
+    log(f"[pod] deleted the video's audio from the pod: {rep['deleted']} files, "
+        f"{rep['freed_mb']} MB (its translation is kept)")  # fmt: skip
+    return rep
 
 
 def finish(opts: RunOptions, out: RunOutput, out_dir: Path | None,

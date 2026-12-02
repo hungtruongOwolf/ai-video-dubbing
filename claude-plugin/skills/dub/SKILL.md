@@ -13,8 +13,10 @@ The GPU is rented on the user's Runpod account and the translation uses their Cl
 1. `setup_check` once per session; if something is missing, give the user the fix it prints
    (a Runpod API key, the network volume, the Claude secret) - do not work around it.
 2. Tell the user the cost and the time before starting: a GPU pod at about $0.6-0.9/h; a
-   40-minute video ~25 min from start to finish on a fresh cache, a re-render 5-12 min.
-   Wait for their yes.
+   40-minute video ~25 min from start to finish on a fresh cache. Its audio is deleted from
+   the pod once the dubbed video is written (translations stay), so a re-render after
+   corrections takes ~15-20 min; `dub_start(..., keep_on_pod=True)` keeps it when the user
+   plans corrections now (a re-render then takes 5-12 min). Wait for their yes.
 3. `dub_start(video, to)` - `to` is the target language (`vi`, `en`, `vi,en`). A local file
    path or a link. It returns a run id at once.
 4. `dub_progress(run_id, wait_minutes=10)`: the call returns when the dub ends or after 10

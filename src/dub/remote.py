@@ -349,6 +349,18 @@ class Dubd:
             raise RemoteError(f"gc failed on the pod: {state.get('error', state)}")
         return state["report"]
 
+    def forget(self, jobs: list[str], keys: list[str], dry_run: bool = False) -> dict[str, Any]:
+        """Delete what these jobs (one video) left on the pod and no other job uses: its audio
+        results and files, `keys` (its uploaded source audio), its job folders. Translations
+        and transcripts stay. Polls like gc."""
+        state = self._json("POST", "/forget", {"jobs": jobs, "keys": keys, "dry_run": dry_run}, 60)
+        while state.get("status") == "running":
+            time.sleep(3)
+            state = self._json("GET", "/gc", timeout=60)
+        if state.get("status") != "done":
+            raise RemoteError(f"clean-up failed on the pod: {state.get('error', state)}")
+        return state["report"]
+
     def job(self, job_id: str, wait: float = 0, seen: int = 0, bundle: bool = False) -> dict:
         q = f"?wait={wait}&seen={seen}&bundle={int(bundle)}" if wait else ""
         return self._json("GET", f"/jobs/{job_id}{q}", timeout=wait + 30)

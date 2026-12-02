@@ -9,6 +9,11 @@ description: Dub a video (a file or a link) into another language for the user, 
    runs is the pushed HEAD: `git status` clean and pushed.
 2. **Price**: tell the user the pod costs about $0.72/h and roughly how long (a 38-minute
    drama: ~25 min from the command to the dub on a fresh cache; a cached rerun: 5-12 min).
+   Once the dubbed video is written, the run deletes the video's audio from the pod (the
+   owner's rule, 2026-12-02: no space spent on finished videos; translations and transcripts
+   stay). A re-render after corrections then redoes the voices (~15-20 min). Add
+   `--keep-on-pod` when a re-render is planned soon (corrections, a listening kit, an
+   experiment on the job), and free it later with another run without it.
 3. **Run** (the pod is rented by the run itself):
    ```
    PYTHONIOENCODING=utf-8 PYTHONUNBUFFERED=1 uv run dub run "VIDEO" --to vi --remote \

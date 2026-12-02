@@ -38,5 +38,8 @@ class Memo:
             json.dump(value, f, ensure_ascii=False, indent=1)
         os.replace(tmp, p)
 
+    def delete(self, key: str) -> None:
+        self._path(key).unlink(missing_ok=True)
+
     def count(self) -> int:
         return sum(1 for _ in self.root.glob("*/*.json"))

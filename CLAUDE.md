@@ -47,7 +47,8 @@ the milestones, each with what was measured.
 ```
 uv run dub setup                      # checks the machine and the account
 uv run dub up | down | status | billing
-uv run dub run VIDEO --to vi --remote --profile final [--out-dir DIR]
+uv run dub run VIDEO --to vi --remote --profile final [--out-dir DIR] [--keep-on-pod]
+                                      # the video's audio is deleted from the pod when done
 uv run dub eval [--save-baseline]     # the regression gate (configs/eval.yaml + eval.local.yaml)
 uv run dub exp experiments/X.py --fetch results/X.json -- ARGS   # an experiment on the pod
 uv run dub lessons add|list|harvest --from zh --to vi ...        # reviewer corrections

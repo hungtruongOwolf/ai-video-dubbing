@@ -35,7 +35,7 @@ from dub.core.config import default_config_dir, load_config
 from dub.core.ctx import OP_RESULT
 from dub.core.router import Router, RoutingError, unavailable_reason
 from dub.edits import EditStore
-from dub.runner import RunOptions, audio_key_for, finish, run_video
+from dub.runner import RunOptions, audio_key_for, finish, forget_on_pod, run_video
 from dub.store import Workspace
 
 
@@ -147,6 +147,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="also keep the original language as a second audio track (default: the dub only; "
         "many players ignore the default track and play the original)",
+    )
+    r.add_argument(
+        "--keep-on-pod",
+        action="store_true",
+        help="keep the video's audio on the pod for a quick re-render (default: deleted from the "
+        "pod once the video is written; its translation is kept)",
     )
     _cookie_args(r)
     _common(r)
@@ -370,6 +376,7 @@ def cmd_run_many(a, targets: list[str]) -> int:
     ws = Workspace.open(a.workspace.resolve())
     audio_key_for(ws, a.video.resolve())  # extract once, before the jobs start
     results: dict[str, int] = {}
+    outs: list = []
     lock = threading.Lock()
 
     def one(lang: str) -> None:
@@ -384,6 +391,7 @@ def cmd_run_many(a, targets: list[str]) -> int:
             opts = _opts(b)
             out = run_video(opts, Workspace.open(a.workspace.resolve()), log=log)
             finish(opts, out, a.out_dir, log=log)
+            outs.append(out)
             results[lang] = 0
         except Exception as e:  # noqa: BLE001 - report per language, keep the others
             log(f"error: {e}")
@@ -394,6 +402,8 @@ def cmd_run_many(a, targets: list[str]) -> int:
         t.start()
     for t in threads:
         t.join()
+    if not a.keep_on_pod:  # after every language: they share the video's analysis
+        forget_on_pod(outs, ws)
     return max(results.values(), default=0)
 
 
@@ -453,6 +463,7 @@ def cmd_run_videos(a) -> int:
     import threading
 
     results: dict[str, int] = {}
+    outs: list = []
     lock = threading.Lock()
 
     def one(i: int, video) -> None:
@@ -471,6 +482,7 @@ def cmd_run_videos(a) -> int:
             opts = _opts(b)
             out = run_video(opts, Workspace.open(a.workspace.resolve()), log=log)
             finish(opts, out, a.out_dir, log=log)
+            outs.append(out)
             results[name] = 0
         except Exception as e:  # noqa: BLE001 - report per video, keep the others
             log(f"error: {e}")
@@ -481,6 +493,8 @@ def cmd_run_videos(a) -> int:
         t.start()
     for t in threads:
         t.join()
+    if not a.keep_on_pod:  # the pod refuses a clean-up while another video is being dubbed
+        forget_on_pod(outs, Workspace.open(a.workspace.resolve()))
     failed = [n for n, c in results.items() if c]
     print(f"\n{len(results) - len(failed)} of {len(results)} videos dubbed"
           + (f"; failed: {', '.join(failed)}" if failed else ""))  # fmt: skip
@@ -522,6 +536,8 @@ def cmd_run(a) -> int:
         )
         return 0
     finish(opts, out, a.out_dir)
+    if not a.keep_on_pod:
+        forget_on_pod([out], ws)
     return 0
 
 
