@@ -231,9 +231,12 @@ def main() -> None:
     a.video = Path(a.video) if Path(a.video).exists() else cas_path(a.video)
     if a.audio:
         a.audio = Path(a.audio) if Path(a.audio).exists() else cas_path(a.audio)
+    import warnings
+
     import cv2
     import torch
 
+    warnings.filterwarnings("ignore")  # S3FD's index_select warns on every frame (MBs of log)
     if not hasattr(np, "int"):  # LR-ASD's S3FD uses np.int (removed in numpy 1.24)
         np.int = int
     sys.path.insert(0, os.getcwd())

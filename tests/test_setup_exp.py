@@ -78,11 +78,12 @@ def test_exp_starts_in_the_background_follows_the_log_and_fetches():
         def exec(self, pod_id, command, timeout_s=20, cwd=None):
             line = command[-1]
             self.cmds.append(line)
-            if line.startswith("cat "):
+            if line.startswith("tail -c +"):  # only the bytes not read yet
                 self.reads += 1
-                log = "measuring 10 lines\n" + ("A 0.98\n" + f"{exp.DONE} 0\n" if self.reads > 1
-                                                else "")  # fmt: skip
-                return {"stdout": log, "exitCode": 0}
+                log = "measuring 10 lines\nA 0." + ("98\n" + f"{exp.DONE} 0\n" if self.reads > 1
+                                                    else "")  # fmt: skip
+                start = int(line.split()[2].lstrip("+")) - 1
+                return {"stdout": log.encode()[start:].decode(), "exitCode": 0}
             if "put_file" in line:
                 return {"stdout": "abc123.json\n", "exitCode": 0}
             return {"stdout": "", "exitCode": 0}

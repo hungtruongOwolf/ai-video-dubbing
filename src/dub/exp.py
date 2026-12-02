@@ -20,6 +20,7 @@ from pathlib import Path
 POD_ROOT = "/workspace/dub"
 EXP_DATA = f"{POD_ROOT}/experiments"
 DONE = "__DUB_EXP_EXIT"
+READ_BYTES = 256 * 1024  # of the log per poll
 
 
 def start_command(script: str, args: list[str], log_path: str) -> str:
@@ -58,18 +59,22 @@ def run(
     log_path = f"{POD_ROOT}/logs/exp-{time.strftime('%Y%m%d-%H%M%S')}.log"
     api.exec(pod_id, ["sh", "-c", start_command(script, args, log_path)])
     log(f"[exp] started {script} on pod {pod_id} (log {log_path})")
-    seen = 0
+    seen = 0  # bytes of the log read so far: only what is new is read (a library that warns
+    # on every frame wrote megabytes, and reading the whole log every 15 s timed out)
+    rest = ""
     code = None
     while code is None:
         time.sleep(poll_s)
-        r = api.exec(pod_id, ["sh", "-c", f"cat {shlex.quote(log_path)} 2>/dev/null"])
-        text = r.get("stdout", "")
-        for line in text[seen:].splitlines():
+        r = api.exec(pod_id, ["sh", "-c", f"tail -c +{seen + 1} {shlex.quote(log_path)} "
+                              f"2>/dev/null | head -c {READ_BYTES}"])  # fmt: skip
+        chunk = r.get("stdout", "")
+        seen += len(chunk.encode("utf-8"))
+        *lines, rest = (rest + chunk).split("\n")
+        for line in lines:
             if line.startswith(DONE):
                 code = int(line.split()[-1])
             else:
                 log(line)
-        seen = len(text)
     got = []
     for f in fetch:
         r = api.exec(pod_id, ["sh", "-c", put_command(f)], timeout_s=25)
