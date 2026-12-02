@@ -232,6 +232,8 @@ def main() -> None:
     import cv2
     import torch
 
+    if not hasattr(np, "int"):  # LR-ASD's S3FD uses np.int (removed in numpy 1.24)
+        np.int = int
     sys.path.insert(0, os.getcwd())
     from ASD import ASD
     from model.faceDetector.s3fd import S3FD
