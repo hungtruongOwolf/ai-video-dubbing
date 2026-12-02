@@ -162,6 +162,41 @@ in `self` and `emo` and differ only by OmniVoice's run-to-run noise.
   at a small cost in accent and words, and a larger one in likeness (-0.05).
 - Many kept angry sentences did not sound angry to emotion2vec (0.10-0.20): only an emotion
   reference that is itself in its emotion should replace the neutral one.
-- The measure is emotion2vec, the same model that picks the clips. The owner's ears decide:
+- The measure is emotion2vec, the same model that picks the clips. The owner's ears decided:
   blind kit `nghe-cam-xuc` (14 of the 69 lines, A = now, B = emotion reference, 3 hidden
-  repeats; key dub-workspace/kits/cam-xuc.key.json). Pending.
+  repeats; key dub-workspace/kits/cam-xuc.key.json), "does the dub keep the actor's emotion",
+  1-5: **A 3.73, B 4.75**; B better on 9 lines, equal on 3, worse on 2; the repeats rated
+  identically. emotion2vec's own probability of the reference's emotion did not predict the
+  ears: B won lines whose reference scored ~0 ("Thần ơi.", sad reference at 0.0: 5 vs 3). The
+  two losses were lines voiced from a clip in another emotion than the line (a happy line from
+  a sad clip): the clip choice, not the reference.
+
+### In the pipeline
+
+`voice.self_ref_emotion` (on): a delivery clip whose own line has a clear emotion says the
+langpack's `self_ref_emotion` sentences of that emotion, voiced after the neutral ones (whose
+cache keys stay); of those that pass the usual checks, the two most in their emotion are
+joined, with no floor on that probability (the ears above); none passing: the neutral pick,
+then the relaxed one. Main references stay neutral: they voice every ordinary line of their
+speaker (in the experiment 3 main references got an emotion reference, 6 of the 69 lines).
+`self_refs.json` rows carry `emotion`; `metrics.self_refs.delivery.in_emotion` counts them.
+
+The 38-minute drama, same translations, without and with (19 of 39 delivery references in
+their emotion: 9 happy, 5 angry, 4 sad, 1 fearful; 84 lines voiced from them):
+
+| | without | with |
+|---|---|---|
+| QA failed | 11 | 10 |
+| back-check CER p95 | 0.111 | 0.105 |
+| played over 1.1x | 5 | 3 |
+| cut off / overflow | 7 / 2 | 8 / 3 |
+| likeness p50 | 0.842 | 0.825 |
+| emotion follows the source (cos), all lines | 0.131 | 0.148 |
+| p(source emotion), the 60 clear lines of the 84 | 0.252 | 0.284 |
+| same top emotion, those 60 | 0.28 | 0.28 |
+| pitch follows the source (corr.) | -0.01 | -0.04 |
+
+`dub eval` with it (and the relaxed self-reference pick): PASS, nothing worse than its
+tolerance; better: qa_failed (es-spontaneous 2 -> 1, zh-short-drama 6 -> 5), zh-interview CER
+p95 0.193 -> 0.174, likeness (zh-drama 0.788 -> 0.815, zh-short-drama 0.747 -> 0.788),
+tempo over 1.1 (ja 3 -> 2, short drama 1 -> 0), short drama overflow 6 -> 4. Baseline saved.
