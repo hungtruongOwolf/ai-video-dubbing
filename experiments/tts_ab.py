@@ -34,12 +34,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from experiments.common import data_dir, run_worker, save_json  # noqa: E402
 
-ARMS = {  # arm -> (worker env, provider, length asked)
+ARMS = {  # arm -> (worker env, provider, length asked[, params])
     "omni": ("tts", "omnivoice", True),
     "khanh": ("tts", "khanhtts_omnivoice", True),
     "f5": ("f5", "f5_vi_vivoice", True),
     "f5_free": ("f5", "f5_vi_vivoice", False),
     "gomni": ("tts", "g_omnivoice", True),  # gated: only with --arms ...,gomni and HF_TOKEN
+    # 2026-12-02 (speed): OmniVoice with fewer diffusion steps (the dub uses 32)
+    "omni16": ("tts", "omnivoice", True, {"num_step": 16}),
+    "omni12": ("tts", "omnivoice", True, {"num_step": 12}),
+    "omni8": ("tts", "omnivoice", True, {"num_step": 8}),
 }
 LEAD_MS = 250  # OmniVoice leaves ~250-340 ms of silence inside the length it is asked for
 SEED = 1
@@ -132,9 +136,9 @@ def main() -> None:
                 "cer": round(min(1.0, cer(text, " ".join(w.w for w in kept))), 3),
                 "heard": " ".join(w.w for w in words)}  # fmt: skip
 
-    def one(j):
+    def synth(j):
         arm, u = j
-        env, pid, exact = ARMS[arm]
+        env, pid, exact, *more = ARMS[arm]
         p = u["placement"]
         key, ptext = prompt_for(u)
         req = {"unit_id": f"exp-{u['unit']['id']}", "text": p["text"], "lang": "vi",
@@ -143,26 +147,48 @@ def main() -> None:
         if exact:
             req["target_ms"] = p["clip_ms"] + (LEAD_MS if pid != "f5_vi_vivoice" else 0)
         try:
-            out = run_worker(env, pid, "tts.synthesize", req)["audio_key"]
-            m = measure(out, p["text"], u["unit"]["speaker"])
+            out = run_worker(env, pid, "tts.synthesize", req, more[0] if more else None)
+            return arm, u, req, out["audio_key"], None
         except Exception as e:  # noqa: BLE001 - reported per take
-            return {"arm": arm, "unit": u["unit"]["id"], "error": str(e)[:300]}
+            return arm, u, req, None, str(e)[:300]
+
+    def one(x):
+        arm, u, req, out, err = x
+        p = u["placement"]
+        if err is None:
+            try:
+                m = measure(out, p["text"], u["unit"]["speaker"])
+            except Exception as e:  # noqa: BLE001 - reported per take
+                err = str(e)[:300]
+        if err is not None:
+            return {"arm": arm, "unit": u["unit"]["id"], "error": err}
         return {"arm": arm, "unit": u["unit"]["id"], "speaker": u["unit"]["speaker"],
                 "text": p["text"], "units": count_units(p["text"], "syllable"),
                 "clip_ms": p["clip_ms"], "dub_key": p["audio_key"],
                 "target_ms": req.get("target_ms"), **m}  # fmt: skip
 
-    jobs = [(arm, u) for arm in arms for u in picked]
+    # each arm's takes are voiced on their own, all at once (the worker batches what is
+    # queued), timed: the GPU's throughput per arm; then everything is measured
+    import time
+
+    voiced, secs = [], {}
+    for arm in arms:
+        t0 = time.time()
+        with ThreadPoolExecutor(a.threads) as ex:
+            voiced += list(ex.map(synth, [(arm, u) for u in picked]))
+        secs[arm] = round(time.time() - t0, 1)
+        print(f"{arm:<8} voiced {len(picked)} lines in {secs[arm]} s", flush=True)
     with ThreadPoolExecutor(a.threads) as ex:
-        rows = list(ex.map(one, jobs))
+        rows = list(ex.map(one, voiced))
     out = data_dir() / "results" / a.out
-    save_json(out, {"lines": [u["unit"]["id"] for u in picked], "rows": rows})
+    save_json(out, {"lines": [u["unit"]["id"] for u in picked], "rows": rows, "seconds": secs})
     for arm in arms:
         sel = [r for r in rows if r["arm"] == arm and "error" not in r]
         n = max(1, len(sel))
         sims = [r["sim_ratio"] for r in sel if r["sim_ratio"] is not None]
         errs = [r["error"] for r in rows if r["arm"] == arm and "error" in r]
-        print(f"{arm:<8} takes {len(sel):3d}  CER {sum(r['cer'] for r in sel) / n:.3f}  "
+        print(f"{arm:<8} {secs[arm]:6.1f} s  takes {len(sel):3d}  "
+              f"CER {sum(r['cer'] for r in sel) / n:.3f}  "
               f"p(vi) {sum(r['p_vi'] for r in sel) / n:.3f}  "
               f"sim {sum(sims) / max(1, len(sims)):.3f}  cut {sum(r['cut'] for r in sel):2d}  "
               f"speech/clip {sum(r['speech_ms'] / r['clip_ms'] for r in sel) / n:.2f}  "
