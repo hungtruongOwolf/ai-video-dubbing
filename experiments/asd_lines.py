@@ -44,7 +44,7 @@ LRASD = Path("/root/LR-ASD")
 LRASD_URL = "https://github.com/Junhua-Liao/LR-ASD.git"
 LRASD_COMMIT = "1b6dcd2d8fc2895683de6508ec6294ec47d388ca"  # 2025-03-23
 PIP = ["torch==2.8.0", "torchvision==0.23.0", "numpy<2.3", "scipy", "opencv-python-headless",
-       "python_speech_features"]  # fmt: skip
+       "python_speech_features", "pandas", "tqdm"]  # fmt: skip
 FPS = 25
 CUT_THR = 27.0
 MIN_SHOT = 15
