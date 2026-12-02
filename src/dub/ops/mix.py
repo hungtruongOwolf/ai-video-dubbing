@@ -19,6 +19,7 @@ import numpy as np
 from dub.contracts.v1 import (
     AudioRes,
     ConcatReq,
+    ExportReq,
     MasterReq,
     RebalanceReq,
     Stems,
@@ -100,16 +101,21 @@ def mix_tile(req: TileReq, cas: CAS) -> Tile:
     return Tile(start_ms=req.start_ms, end_ms=req.end_ms, audio_key=cas.put_file(tmp, move=True))
 
 
-def concat(req: ConcatReq, cas: CAS) -> AudioRes:
+def _join_tiles(keys: list[str], cas: CAS, out) -> None:
     """Join WAV tiles (same format) frame by frame, without decoding into one big array."""
-    out = cas.tmp_path(".wav")
     with wave.open(str(out), "wb") as w:
-        for i, key in enumerate(req.keys):
+        for i, key in enumerate(keys):
             with wave.open(str(cas.path(key)), "rb") as r:
                 if i == 0:
                     w.setparams(r.getparams())
                 while frames := r.readframes(SR * 10):
                     w.writeframes(frames)
+
+
+def concat(req: ConcatReq, cas: CAS) -> AudioRes:
+    """Join WAV tiles (same format) into one stored WAV."""
+    out = cas.tmp_path(".wav")
+    _join_tiles(req.keys, cas, out)
     dur = duration_ms(out)
     return AudioRes(audio_key=cas.put_file(out, move=True), dur_ms=dur)
 
@@ -140,15 +146,29 @@ def master(req: MasterReq, cas: CAS) -> AudioRes:
     internally, took ~50 s per hour of audio). The AAC "fast" coder halves the encode time
     (81 -> 44 s per hour on the pod) at a bitrate where the difference is not audible.
     """
-    src = cas.path(req.audio_key)
+    return _master_file(cas.path(req.audio_key), req.loudness_lufs, req.bitrate, cas)
+
+
+def export(req: ExportReq, cas: CAS) -> AudioRes:
+    """The tiles joined into a temporary WAV and mastered (`master`): only the .m4a is stored.
+    The full-length WAV is ~100 MB per 38 minutes and nothing reads it but the mastering."""
+    tmp = cas.tmp_path(".wav")
+    try:
+        _join_tiles(req.keys, cas, tmp)
+        return _master_file(tmp, req.loudness_lufs, req.bitrate, cas)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _master_file(src, loudness_lufs: float, bitrate: str, cas: CAS) -> AudioRes:
     lufs = integrated_lufs(src)
-    gain = 0.0 if lufs is None else max(-30.0, min(30.0, req.loudness_lufs - lufs))
+    gain = 0.0 if lufs is None else max(-30.0, min(30.0, loudness_lufs - lufs))
     limit = 10 ** (-1.5 / 20)
     out = cas.tmp_path(".m4a")
     run_ffmpeg([
         "-i", str(src),
         "-af", f"volume={gain:.2f}dB,alimiter=limit={limit:.4f}:level=disabled:latency=1",
-        "-ar", "48000", "-c:a", "aac", "-aac_coder", "fast", "-b:a", req.bitrate,
+        "-ar", "48000", "-c:a", "aac", "-aac_coder", "fast", "-b:a", bitrate,
         "-movflags", "+faststart", str(out),
     ])  # fmt: skip
     dur = round(float(probe(out).get("format", {}).get("duration", 0)) * 1000)

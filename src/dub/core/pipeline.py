@@ -33,7 +33,6 @@ from dub.contracts.v1 import (
     AudioRes,
     Boundaries,
     BoundaryReq,
-    ConcatReq,
     ContextReq,
     ContextSheet,
     CutReq,
@@ -47,6 +46,7 @@ from dub.contracts.v1 import (
     Emotions,
     EndLevel,
     EndRise,
+    ExportReq,
     HardsubCue,
     HardsubFix,
     HardsubReq,
@@ -54,7 +54,6 @@ from dub.contracts.v1 import (
     JoinRes,
     LineLevel,
     LineLevelReq,
-    MasterReq,
     MediaInfo,
     PauseReq,
     PauseRes,
@@ -1865,17 +1864,15 @@ async def run_job(
         )
         if spec.export:  # in the background: the subtitles are written meanwhile
 
-            async def export_audio(keys: list[str]) -> tuple[str, str]:
-                full: AudioRes = await cx.local(
-                    "audio.concat", mix_ops.concat, ConcatReq(keys=keys), AudioRes
-                )
+            async def export_audio(keys: list[str]) -> tuple[str | None, str]:
+                # M19: joined and mastered in one step; the full-length WAV is not stored
                 m4a: AudioRes = await cx.local(
-                    "audio.master",
-                    mix_ops.master,
-                    MasterReq(audio_key=full.audio_key, loudness_lufs=cfg.dub.mix.loudness_lufs),
+                    "audio.export",
+                    mix_ops.export,
+                    ExportReq(keys=keys, loudness_lufs=cfg.dub.mix.loudness_lufs),
                     AudioRes,
                 )
-                return full.audio_key, m4a.audio_key
+                return None, m4a.audio_key
 
             export = asyncio.create_task(export_audio([x.audio_key for x in tiles]))
         await checking

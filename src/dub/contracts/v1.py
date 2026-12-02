@@ -776,6 +776,15 @@ class MasterReq(Model):
     bitrate: str = "192k"
 
 
+class ExportReq(Model):
+    """The tiles joined and mastered in one step: the full-length WAV between the two is a
+    temporary file, never stored (M19: 96 of them held 10 GB of the pod's volume)."""
+
+    keys: list[str]
+    loudness_lufs: float = -16.0
+    bitrate: str = "192k"
+
+
 class Cue(Model):
     start_ms: int
     end_ms: int

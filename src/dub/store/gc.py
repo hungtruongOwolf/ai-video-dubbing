@@ -22,9 +22,25 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from dub.store import Workspace
+
+IO_THREADS = 32  # network volume: each file read or stat waits on a round trip, not on bytes
+
+
+def _parallel(fn, items: list) -> list:
+    """fn over items with IO_THREADS threads, results in order. A sweep of the pod's 35 000
+    memo entries and 40 000 CAS files one at a time took 10-20 minutes on the network volume
+    (MooseFS): every read or stat is a round trip, so they overlap instead (M19)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    if len(items) < 64:
+        return [fn(x) for x in items]
+    with ThreadPoolExecutor(IO_THREADS) as ex:
+        return list(ex.map(fn, items, chunksize=64))
+
 
 CALLS_FILE = "calls.txt"  # a job folder's call keys (every run), written by Ctx.flush_stats
 
@@ -80,13 +96,16 @@ class GcReport:
 def referenced_keys(ws: Workspace, skip: frozenset[str] | set[str] = frozenset()) -> set[str]:
     """CAS keys some stored result (or sources.json) points to; `skip`: memo entries left out."""
     keys: set[str] = set()
-    for f in ws.memo.root.glob("*/*.json"):
-        if f.stem in skip:
-            continue
+
+    def refs(f: Path) -> list[str]:
         try:
-            keys.update(cas_keys(json.loads(f.read_text(encoding="utf-8")).get("result")))
+            return cas_keys(json.loads(f.read_text(encoding="utf-8")).get("result"))
         except (OSError, json.JSONDecodeError):
-            continue  # a broken memo entry is a cache miss anyway
+            return []  # a broken memo entry is a cache miss anyway
+
+    files = [f for f in ws.memo.root.glob("*/*.json") if f.stem not in skip]
+    for found in _parallel(refs, files):
+        keys.update(found)
     sources = ws.root / "sources.json"
     if sources.exists():
         try:
@@ -98,17 +117,25 @@ def referenced_keys(ws: Workspace, skip: frozenset[str] | set[str] = frozenset()
 
 def evict(ws: Workspace, older_than_s: float, rep: GcReport, dry_run: bool = False) -> None:
     now = time.time()
-    for f in ws.memo.root.glob("*/*.json"):
+
+    def one(f: Path) -> str | None:
+        """'evicted', None (kept) or an error."""
         try:
             if now - f.stat().st_mtime < older_than_s:
-                continue
+                return None
             if not cas_keys(json.loads(f.read_text(encoding="utf-8")).get("result")):
-                continue  # no files behind it: cheap to keep, maybe costly to redo
+                return None  # no files behind it: cheap to keep, maybe costly to redo
             if not dry_run:
                 f.unlink()
-            rep.evicted += 1
+            return "evicted"
         except (OSError, json.JSONDecodeError) as e:
-            rep.errors.append(f"memo {f.name}: {e}")
+            return f"memo {f.name}: {e}"
+
+    for out in _parallel(one, list(ws.memo.root.glob("*/*.json"))):
+        if out == "evicted":
+            rep.evicted += 1
+        elif out:
+            rep.errors.append(out)
 
 
 def forget_jobs(
@@ -173,20 +200,31 @@ def collect(
         evict(ws, evict_older_than_s, rep, dry_run)
     keep = referenced_keys(ws)
     now = time.time()
-    for path in ws.cas.root.glob("??/*"):
-        if not path.is_file():
-            continue
+
+    def one(path: Path) -> tuple[str, int]:
+        """('kept' | 'deleted' | 'skip' | an error, bytes freed)."""
         try:
+            if path.name in keep:
+                return "kept", 0
             st = path.stat()
-            if path.name in keep or now - st.st_mtime < min_age_s:
-                rep.kept += 1
-                continue
+            if now - st.st_mtime < min_age_s:
+                return "kept", 0
+            if not path.is_file():
+                return "skip", 0
             if not dry_run:
                 path.unlink()
-            rep.deleted += 1
-            rep.freed_bytes += st.st_size
+            return "deleted", st.st_size
         except OSError as e:
-            rep.errors.append(f"{path.name}: {e}")
+            return f"{path.name}: {e}", 0
+
+    for out, size in _parallel(one, list(ws.cas.root.glob("??/*"))):
+        if out == "kept":
+            rep.kept += 1
+        elif out == "deleted":
+            rep.deleted += 1
+            rep.freed_bytes += size
+        elif out != "skip":
+            rep.errors.append(out)
     for path in (ws.cas.root / "tmp").glob("*"):
         try:
             st = path.stat()
