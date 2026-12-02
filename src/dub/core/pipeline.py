@@ -827,13 +827,16 @@ async def run_job(
         if t.comfort and tgt_lp.comfort_units_per_s and text:
             n = count_units(text, tgt_lp.speech_unit)
             comfort = round(n / (tgt_lp.comfort_units_per_s * pace_of(u)) * 1000)
-            # only into the silence after the line (its own half): taken before it, the line
-            # started 200 ms ahead of its actor (eval en-address, onset p95 120 -> 200 ms)
-            after = after_room.get(u.id)
-            if after is not None:
-                comfort = min(comfort, u.slot_ms + after)
+        # never longer than the slot and the line's own half of the silence after it: a take
+        # longer than that starts early (M16 eval, en-address: lines of a monologue filling
+        # their slot, 60 ms before the next, came out 250 ms over and started 200 ms ahead of
+        # their actor; onset p95 120 -> 200 ms)
+        room = rooms.get(u.id)
+        after = after_room.get(u.id)
+        if after is not None and t.comfort:
+            room = min(room, u.slot_ms + after) if room else u.slot_ms + after
         return exact_target_ms(u.slot_ms, pred, t.safe_ratio, floor_ref(text) if text else None,
-                               t.min_rate, rooms.get(u.id), comfort)  # fmt: skip
+                               t.min_rate, room, comfort)  # fmt: skip
 
     def planned_fit(u: Unit, pred: int, prev, nxt, text: str | None = None) -> Fit:
         """The fit of an exact-duration take, known before synthesis: its length is planned."""
