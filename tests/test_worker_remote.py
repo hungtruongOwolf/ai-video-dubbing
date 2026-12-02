@@ -241,6 +241,18 @@ def test_pod_body_shape():
     both = remote.pod_body(cfg, "NVIDIA A40", "abc123", "tok", claude_secret=True, hf_secret=True)
     assert both["env"]["HF_TOKEN"] == "{{ RUNPOD_SECRET_hf_token }}"
     assert both["env"]["DUB_CANDIDATES"] == "1"
+    assert "DUB_GPU_COUNT" not in both["env"]
+    cfg.gpu_count = 2
+    two = remote.pod_body(cfg, "NVIDIA A40", "abc123", "tok", claude_secret=False)
+    assert two["gpu"]["count"] == 2 and two["env"]["DUB_GPU_COUNT"] == "2"
+
+
+def test_workers_split_over_two_gpus():
+    from dub.pod.envs import gpu_for
+
+    assert gpu_for("tts", 1) is None and gpu_for("asr", 1) is None  # one GPU: all see it
+    assert gpu_for("tts", 2) == "0"  # the TTS alone on GPU 0
+    assert {gpu_for(w, 2) for w in ("asr", "backcheck", "speaker", "emo", "sep")} == {"1"}
 
 
 def test_pod_config_merges_local_overrides(tmp_path):

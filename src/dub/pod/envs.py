@@ -45,6 +45,17 @@ WATCH_EVERY_S = 5.0
 # listed come after, sorted.
 PORT_ORDER = ["asr", "sep", "tts", "tts2", "backcheck", "speaker", "emo", "f5"]
 CANDIDATE_ROOT = Path("/root/dub-candidates")  # the container disk: gone with the pod
+TTS_WORKERS = ("tts", "tts2", "f5")  # the voicing engines: GPU 0 of a pod with several
+
+
+def gpu_for(worker: str, gpu_count: int) -> str | None:
+    """CUDA_VISIBLE_DEVICES of a worker (None: all, a pod with one GPU). M19: on a pod with
+    several GPUs the TTS engines keep GPU 0 to themselves and every other worker (ASR,
+    back-check, speaker, emotion, separation) shares the last one, so the checks of each take
+    never wait on the TTS (on one GPU the drama's voicing kept the ASR lane 65% busy)."""
+    if gpu_count < 2:
+        return None
+    return "0" if worker in TTS_WORKERS else str(gpu_count - 1)
 
 
 def worker_ports(cfg: Config) -> dict[str, tuple[str, int]]:
@@ -241,6 +252,9 @@ class EnvManager:
         if libs:
             env["LD_LIBRARY_PATH"] = ":".join(libs + [env.get("LD_LIBRARY_PATH", "")]).rstrip(":")
         env["PYTHONUNBUFFERED"] = "1"
+        gpus = gpu_for(e.name, int(os.environ.get("DUB_GPU_COUNT", "1") or 1))
+        if gpus is not None:
+            env["CUDA_VISIBLE_DEVICES"] = gpus
         # Kernels compiled at run time kept on the volume: CTranslate2's wheels carry no sm_120
         # code, so the driver compiled its PTX again in every fresh container (M10 review).
         cache = self.root / "cache"

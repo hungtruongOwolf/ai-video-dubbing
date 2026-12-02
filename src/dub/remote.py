@@ -102,6 +102,11 @@ class PodConfig:
     capacity_wait_minutes: float = 15
     capacity_retry_s: float = 60
     mps: bool = False  # M6 experiment: run the GPU workers under CUDA MPS
+    # M19: GPUs per pod. With 2, the TTS worker has GPU 0 to itself and the other workers (the
+    # back-check, language and speaker checks of every take, separation, ASR) share GPU 1: on
+    # one GPU the voicing waited on both (the drama: ASR lane 65% busy, TTS 53%).
+    # DUB_GPU_COUNT overrides it for one command.
+    gpu_count: int = 1
 
     @classmethod
     def load(cls, config_dir: Path) -> PodConfig:
@@ -109,6 +114,8 @@ class PodConfig:
         local = config_dir.parent / "pod.local.yaml"
         if local.exists():
             data.update(yaml.safe_load(local.read_text(encoding="utf-8")) or {})
+        if os.environ.get("DUB_GPU_COUNT", "").isdigit():
+            data["gpu_count"] = int(os.environ["DUB_GPU_COUNT"])
         return cls(**data)
 
     def raw_url(self, ref: str, path: str) -> str:
@@ -423,12 +430,14 @@ def pod_body(
         env["HF_TOKEN"] = "{{ RUNPOD_SECRET_" + cfg.hf_secret + " }}"
     if cfg.candidates:
         env["DUB_CANDIDATES"] = "1"
+    if cfg.gpu_count > 1:
+        env["DUB_GPU_COUNT"] = str(cfg.gpu_count)
     boot = f"curl -fsSL {cfg.raw_url(ref, 'pod/bootstrap.sh')} | bash"
     body: dict[str, Any] = {
         "name": f"dub-{time.strftime('%m%d-%H%M')}",
         "image": cfg.image,
         "cloud": "SECURE",
-        "gpu": {"id": gpu, "count": 1},
+        "gpu": {"id": gpu, "count": max(1, cfg.gpu_count)},
         "disk": cfg.container_disk_gb,
         "ports": [f"{cfg.port}/http"],
         "env": env,
