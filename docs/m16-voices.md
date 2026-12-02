@@ -134,3 +134,34 @@ p(vi) 0.9 up (`voice.self_ref_lid_floor`, `dub.ops.self_ref.pick_relaxed`; the r
 The run with S2 cloned from his Chinese clip followed the actors' pitch and emotion better:
 the neutral self-reference sentences flatten the delivery they are cloned from (the emotion
 experiment below).
+
+## Emotion self-references (experiment)
+
+`experiments/emo_ref.py` on the re-dubbed drama: 136 lines whose source emotion is clear
+(emotion2vec, a class other than neutral at 0.5 or more) and 40 neutral ones, voiced by
+OmniVoice from the same text, length and seed with three prompts. 24 of the 46 clips those
+lines use have a clear emotion of their own (11 happy, 7 angry, 5 sad, 1 fearful); for those,
+`emo` is the clip saying the langpack's `self_ref_emotion` sentences of its emotion (the two
+most in that emotion among those at p(vi) >= 0.98 and CER <= 0.1, joined). All 24 were built.
+
+On the 69 lines voiced from those clips:
+
+| Prompt | p(source emotion) | same top emotion | pitch range (st) | p(vi) | CER | likeness |
+|---|---|---|---|---|---|---|
+| self: neutral self-reference (now) | 0.247 | 0.26 | 6.25 | **0.983** | **0.005** | 0.801 |
+| emo: emotion self-reference | 0.314 | 0.31 | 6.37 | 0.950 | 0.018 | 0.749 |
+| clip: the Chinese clip itself | **0.344** | **0.40** | 5.95 | 0.694 | 0.106 | **0.882** |
+
+On all 176 lines: emotion_cos 0.074 / 0.095 / 0.143, label match 0.20 / 0.20 / 0.27, pitch
+correlation -0.02 / 0.02 / -0.08 (self / emo / clip). The other 107 lines are the same prompt
+in `self` and `emo` and differ only by OmniVoice's run-to-run noise.
+
+- The neutral sentences do flatten: the clip itself carries the most emotion, and its accent
+  (p(vi) 0.69) is why the self-references exist.
+- The emotion sentences win back about 70% of the gap in emotion (0.247 -> 0.314 of 0.344)
+  at a small cost in accent and words, and a larger one in likeness (-0.05).
+- Many kept angry sentences did not sound angry to emotion2vec (0.10-0.20): only an emotion
+  reference that is itself in its emotion should replace the neutral one.
+- The measure is emotion2vec, the same model that picks the clips. The owner's ears decide:
+  blind kit `nghe-cam-xuc` (14 of the 69 lines, A = now, B = emotion reference, 3 hidden
+  repeats; key dub-workspace/kits/cam-xuc.key.json). Pending.
