@@ -109,3 +109,28 @@ short lines routed elsewhere and loses 0.19 DNSMOS; KhanhTTS equals it. The cand
 `status: candidate` for later checkpoints. Since single lines already rate 4.8/5, what still
 sounds "not quite natural" in a whole dub is more likely the delivery across lines (emotion,
 pace: M15's open items) than the voice engine.
+
+## A cliff in the self-references (fixed)
+
+Re-dubbing the 38-minute drama on 2026-12-02 (its audio had been evicted by the gc) gave 24
+QA failures where the run before gave 10, with the same code for Vietnamese. 20 of them were
+the lead's (S2): none of his eight self-reference sentences reached p(vi) 0.98 this time
+(0.94-0.98, CER 0; 0.99 in the run before, same seed: OmniVoice's batches are not bit-exact),
+so his lines were cloned from the Chinese clip again. A threshold had turned a 0.002 difference
+into 20 failed lines.
+
+Now, when no candidate passes, the best ones that failed only on the language are kept from
+p(vi) 0.9 up (`voice.self_ref_lid_floor`, `dub.ops.self_ref.pick_relaxed`; the row is marked
+`relaxed`). Same drama, re-run:
+
+| | run before | the cliff | relaxed pick |
+|---|---|---|---|
+| QA failed | 10 | 24 | **11** |
+| back-check CER p95 | 0.091 | 0.125 | 0.111 |
+| likeness p50 | 0.850 | 0.859 | 0.842 |
+| pitch follows the actor (corr.) | -0.04 | 0.10 | -0.01 |
+| emotion follows the actor (cos) | 0.10 | 0.14 | 0.13 |
+
+The run with S2 cloned from his Chinese clip followed the actors' pitch and emotion better:
+the neutral self-reference sentences flatten the delivery they are cloned from (the emotion
+experiment below).
