@@ -199,3 +199,39 @@ m16b had voiced another wording of the line.
 `video gốc/nghe-m18b/nghe-m18b.html`: 14 of those 55 lines blind, dub-m16b against M18b (6
 lengthened full stops, 5 emotion retakes, 3 others), 3 repeats; key in
 `dub-workspace/kits/nghe-m18b.key.json`.
+
+### What the owner heard of M18b (kit nghe-m18b)
+
+| | dub-m16b (A) | M18b (B) |
+|---|---|---|
+| mean rating | **4.69** (16) | 4.53 (15) |
+| lines B better / same / worse | | 1 / 10 / 3 |
+| repeats (3 lines) | | 0.00 apart |
+
+| change | lines | better / same / worse |
+|---|---|---|
+| a full-stop pause lengthened | 6 | 1 / 5 / 0 |
+| an emotion retake | 5 | 0 / 2 / 3 |
+| other (timing) | 3 | 0 / 3 / 0 |
+
+The retakes emotion2vec liked best were the ones heard worse: "Mai anh đừng đến muộn nhé"
+(source happy; the retake heard happy 1.00, m16b's take neutral 0.57) went 4 -> 3, its
+likeness 0.845 -> 0.693. "Lục Thần nhà tôi cái gì cũng được, mỗi tội ít nói" was rated 3 in
+both versions. Over both kits: emotion retakes 7 lines, 0 better, 4 worse, 3 the same; full
+stops lengthened 9 lines, 2 better, 0 worse, 7 the same.
+
+The kits ask "does it sound natural, like a native speaker?". A take nearer the source's
+emotion by emotion2vec was not heard as more natural; whether it was heard as nearer the
+emotion was not asked. emotion2vec's label is no target to choose takes by: the owner's
+ears are.
+
+## M18c: what stays (commit 4bbcd38)
+
+`voice.emotion_retakes` 0 by default. What M18 leaves in the dub: the full-stop pauses
+(vi `pause_stop_ms` 600), the rewrite meaning check, a misheard rewrite falling back to the
+wording it replaced, the buffer fix of `phrases.align`, and Claude Desktop's MSIX config.
+
+The drama dubbed with it (`video dài.dub-m18c`): 42 of 503 lines differ from dub-m16b, 33
+of them by a lengthened full-stop pause (36 pauses, +180 ms at the median); likeness 0.835
+(m16b 0.831); QA failed, CER, cut-offs, overflow, tempo and onsets as in m16b; clear-emotion
+lines heard in their emotion 31 of 136 (m16b 32). `dub eval`: PASS, baseline saved.
