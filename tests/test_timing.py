@@ -212,3 +212,14 @@ def test_a_line_gets_room_for_a_comfortable_rate():
                            comfort_ms=comfort) == round(natural / 0.95)  # fmt: skip
     # a slot longer than the comfortable length: as before (capped by the safe ratio)
     assert exact_target_ms(6000, natural, (0.85, 1.10), room_ms=9000, comfort_ms=comfort) == 5006
+
+
+def test_a_fast_actors_line_may_still_fill_its_slot():
+    from dub.ops.timing import exact_target_ms
+
+    # 29 syllables, slot 7150 ms; the actor's pace 1.126 made the line's natural length 5480
+    # (6170 at the average rate): before, the take was held at 5480 / 0.85 = 6447 ms
+    assert exact_target_ms(7150, 5480, (0.85, 1.10)) == 6447
+    assert exact_target_ms(7150, 5480, (0.85, 1.10), linear_ms=6170) == 7150
+    # a short slot keeps the actor's quick pace (the fastest bound is still the paced one)
+    assert exact_target_ms(4000, 5480, (0.85, 1.10), linear_ms=6170) == round(5480 / 1.10)
