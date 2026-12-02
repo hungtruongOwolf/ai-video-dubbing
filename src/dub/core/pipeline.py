@@ -1406,7 +1406,11 @@ async def run_job(
                         one_take(text, pred, EMOTION_TAKE + j, best[0].longer, same_voice=True)
                         for j in range(n)
                     ))  # fmt: skip
-                    good = [b for b in alts if b[0] is not None and b[0].passed]
+                    # heard at least as right as the take it would replace: the owner rated a
+                    # retake 2 against 4 (twice, blind) that passed QA with "hợp nhau lắm"
+                    # heard as "hở ngầm" (CER 0.14) where the first take was word-perfect
+                    good = [b for b in alts if b[0] is not None and b[0].passed
+                            and b[0].cer <= best[0].cer]  # fmt: skip
                     ps = await asyncio.gather(*(emotion_p(b, lab) for b in good))
                     scored = [(p, b) for p, b in zip(ps, good, strict=True) if p is not None]
                     top = max(scored, key=lambda x: x[0], default=None)
@@ -1523,7 +1527,10 @@ async def run_job(
                                     alt, name, alt_pred, alt_best, alt_fit)  # fmt: skip
                             else:
                                 note(name, alt, alt_best, alt_fit, "left: not slower")
-                            if best[0] is None or best[0].passed:
+                            # a short wording left does not end the search: the line's other
+                            # wordings are still judged ("Thế em cứ ăn xong đã rồi hãy góp ý
+                            # cho anh nhé", underfilled, lost its fuller wording to it)
+                            if ok and (best[0] is None or best[0].passed):
                                 break
                             continue
                         fuller = VARIANT_ORDER[name] > VARIANT_ORDER[variant]
@@ -1654,14 +1661,14 @@ async def run_job(
                 nxt_start = units[i + 1].start_ms if i + 1 < len(units) else u.end_ms + 2000
                 max_end = min(nxt_start - 120, max(u.end_ms, (u.end_ms + nxt_start) // 2))
                 stops, commas = phrase_ops.split_breaks(text)
-                if t.pause_lengthen and tgt_lp.pause_stop_ms and stops + commas:
+                comma_ms = tgt_lp.pause_comma_ms or 0  # None: the commas as voiced
+                if t.pause_lengthen and tgt_lp.pause_stop_ms and (stops or comma_ms and commas):
                     # M18: the owner heard full stops too short: a pause at a text break is
                     # lengthened first, into the line's own half of the gap after it
                     pz: PauseRes = await cx.local(
                         "audio.pauses", phrase_ops.lengthen_pauses,
                         PauseReq(audio_key=stretched.audio_key, stops=stops, commas=commas,
-                                 stop_ms=tgt_lp.pause_stop_ms,
-                                 comma_ms=tgt_lp.pause_comma_ms or tgt_lp.pause_stop_ms,
+                                 stop_ms=tgt_lp.pause_stop_ms, comma_ms=comma_ms,
                                  max_ms=max(stretched.dur_ms, max_end - fit.start_ms)),
                         PauseRes, subject=u.id,
                     )  # fmt: skip

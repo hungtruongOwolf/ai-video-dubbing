@@ -227,8 +227,9 @@ class TimingCfg(Cfg):
     # pause_comma_ms, into the line's own half of the gap after it, before the slowdown
     pause_lengthen: bool = True
     # M18: a line still rushed after its timing (langpack rushed_voiced_per_s) is voiced from
-    # its short wording when the LLM check found it says the same (mt.check_short)
-    rushed_short: bool = True
+    # its short wording when the LLM check found it says the same (mt.check_short); off: the
+    # owner heard the short wordings the same or worse (docs/m18-pacing-emotion.md)
+    rushed_short: bool = False
     # A line is planned at the actor's pace in it (dub.ops.pace): (their rate in the line /
     # their median rate) ** pace_follow, within pace_range; 0 = every line at the average rate
     pace_follow: float = 0.7

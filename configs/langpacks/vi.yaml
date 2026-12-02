@@ -15,7 +15,9 @@ comfort_voiced_per_s: 5.2
 # M18: pauses inside a line at a full stop / a comma, at least (the actor's on the drama: 800 /
 # 505 ms at the median, p25 540; the dub's 640 / 400 with 2.5% of full stops under 200 ms)
 pause_stop_ms: 600
-pause_comma_ms: 400
+# commas as voiced: lengthened to 400 ms, the owner rated 1 line better, 2 worse, 3 the same
+# (blind, kit nghe-m18; "Cứ thuê trước, sau này..." 5 -> 4 twice); full stops 1 better, 2 same
+pause_comma_ms: null
 # M18: still this fast (syllables per voiced second) after its timing: the short wording, when
 # it was checked to say the same (the drama's p90 was 6.15 after the slowdown)
 rushed_voiced_per_s: 6.2
