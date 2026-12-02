@@ -353,8 +353,9 @@ class VoiceCfg(Cfg):
     self_ref_emotion_lines: bool = True
     # M18: a line with a clear emotion whose take emotion2vec hears with p(that emotion) under
     # emotion_retake_below gets this many more takes (at once); the one heard most in the
-    # emotion is kept among those that pass the QA gate (0 = off)
-    emotion_retakes: int = 2
+    # emotion is kept among those that pass the QA gate (0 = off; off: by ear never better,
+    # docs/m18-pacing-emotion.md)
+    emotion_retakes: int = 0
     emotion_retake_below: float = 0.3
     emotion_retake_margin: float = 0.15
 

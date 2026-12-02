@@ -120,8 +120,11 @@ voice:
   # M18: a clear-emotion line whose take emotion2vec hears with p(its emotion) < 0.3 gets 2
   # more takes in its own voice; the one heard most in it (+0.15) is kept among those passing
   # QA. Drama: 101 of 136 clear lines retaken, 19 kept; same top emotion 0.235 -> 0.301 (41 of
-  # 136 lines against 32), heard neutral 68 -> 64; QA, CER, cut-offs unchanged
-  emotion_retakes: 2
+  # 136 lines against 32), heard neutral 68 -> 64; QA, CER, cut-offs unchanged.
+  # Off: by ear the retakes were never better (blind kits nghe-m18 + nghe-m18b, "does it sound
+  # natural": 7 retaken lines, 0 better, 4 worse, 3 the same; "Mai anh đừng đến muộn nhé" heard
+  # happy 1.00 by emotion2vec, rated 4 -> 3, likeness 0.845 -> 0.693)
+  emotion_retakes: 0
 
 # Who says each line: the LLM reads the script this many times (concurrently) and each line
 # goes to the character most readings give it; lines the readings disagree on are flagged.
