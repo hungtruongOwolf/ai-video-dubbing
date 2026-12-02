@@ -99,7 +99,8 @@ def test_profile_overrides_provider_params(cfg, tmp_path):
 
     ws = Workspace.open(tmp_path / "ws")
     m = cfg.providers["omnivoice"]
-    for profile, steps in (("draft", 16), ("final", 32)):  # E9: drafts use 16 steps
+    # E9: drafts use 16 steps; finals too since 2026-12-02 (kit nghe-toc-do: 16 never below 32)
+    for profile, steps in (("draft", 16), ("final", 16)):
         cx = Ctx(
             cfg=cfg,
             ws=ws,

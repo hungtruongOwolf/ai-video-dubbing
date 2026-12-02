@@ -11,7 +11,10 @@ weights: {hf: k2-fsa/OmniVoice, revision: c5fdb5ccb189668d56333f77ba2629f4cd7535
 params:
   model: k2-fsa/OmniVoice
   revision: c5fdb5ccb189668d56333f77ba2629f4cd7535f4
-  num_step: 32
+  # 16 (2026-12-02, speed): 64 drama lines voiced in 14-20 s against 32 s at 32 steps; CER
+  # 0.011 -> 0.015, likeness 0.823 -> 0.79; the owner rated them blind 4.81 (32) / 4.86 (16)
+  # / 4.53 (8 steps), 16 never below 32 on any of 14 lines (kit nghe-toc-do)
+  num_step: 16
 caps:
   langs: "*"
   duration_control: exact

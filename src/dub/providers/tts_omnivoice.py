@@ -16,7 +16,7 @@ Manifest params:
     model / revision: Hugging Face repo and commit
     cache_dir: download the weights there (a candidate: the pod's container disk, outside the
         network volume's quota; downloaded again on each new pod)
-    num_step: diffusion steps (32 = quality, 16 = fast drafts)
+    num_step: diffusion steps (16 since 2026-12-02: heard as good as 32 by the owner, twice as fast)
 """
 
 from __future__ import annotations
