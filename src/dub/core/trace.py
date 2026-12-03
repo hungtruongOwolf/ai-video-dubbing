@@ -6,6 +6,7 @@ same lane are put on numbered sub-lanes ("llm #2") so the picture shows real par
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 import time
@@ -21,6 +22,7 @@ class Tracer:
         self.events: list[dict[str, Any]] = []
         self._lanes: dict[str, int] = {}
         self._busy: dict[int, bool] = {}
+        self._named: set[int] = set()  # sub-lanes whose name is in the trace already
         self._lock = threading.Lock()
 
     def now_us(self) -> float:
@@ -34,7 +36,10 @@ class Tracer:
                 slot += 1
             tid = base + slot
             self._busy[tid] = True
-            if not any(e.get("tid") == tid and e.get("ph") == "M" for e in self.events):
+            # a set, not a scan of the events: a job records ~20 000 spans, and every span
+            # started on the event loop scanned the list for its sub-lane's name (M19)
+            if tid not in self._named:
+                self._named.add(tid)
                 name = lane if slot == 0 else f"{lane} #{slot + 1}"
                 self.events.append(
                     {"ph": "M", "pid": 1, "tid": tid, "name": "thread_name", "args": {"name": name}}
@@ -95,3 +100,39 @@ class Tracer:
             ),
             encoding="utf-8",
         )
+
+
+class LoopLag:
+    """How long a job's event loop was held up: a task wakes every `period` seconds and adds up
+    how late it woke beyond `grace`. Every call the job dispatches (worker calls, CPU steps,
+    LLM calls) waits while the loop is held, by blocking work on it or by a backlog of
+    callbacks. M19: a fresh job stored ~15 000 results on the network volume from the loop,
+    29 ms each."""
+
+    def __init__(self, period: float = 0.05, grace: float = 0.005):
+        self.period, self.grace = period, grace
+        self.held_s = 0.0
+        self.max_s = 0.0
+        self.stalls = 0
+        self._task: asyncio.Task | None = None
+
+    async def _run(self) -> None:
+        loop = asyncio.get_running_loop()
+        while True:
+            t = loop.time()
+            await asyncio.sleep(self.period)
+            late = loop.time() - t - self.period
+            if late > self.grace:
+                self.held_s += late
+                self.max_s = max(self.max_s, late)
+                self.stalls += 1
+
+    def start(self) -> LoopLag:
+        self._task = asyncio.get_running_loop().create_task(self._run())
+        return self
+
+    def stop(self) -> dict[str, float]:
+        if self._task is not None:
+            self._task.cancel()
+        return {"held_s": round(self.held_s, 1), "max_ms": round(self.max_s * 1000, 1),
+                "stalls": self.stalls}  # fmt: skip

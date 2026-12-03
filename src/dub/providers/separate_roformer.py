@@ -44,7 +44,7 @@ class MelRoformer:
         mdxc = {"segment_size": 256, "override_model_segment_size": False,
                 "batch_size": None, "overlap": p.get("overlap"), "pitch_shift": 0}  # fmt: skip
         self.sep = Separator(
-            output_dir=str(ctx.cas.root / "tmp"),
+            output_dir=str(ctx.cas.tmp_dir),
             model_file_dir=str(Path(model_dir) / "audio-separator"),
             output_format="WAV",
             # The rate the mix is loaded (resampled) at. The model was trained at 44.1 kHz;
@@ -81,7 +81,7 @@ class MelRoformer:
             raise ProviderError(f"{self.manifest.id} does not implement {op}", kind="unsupported")
         if self.sep is None or self.loaded != self._key(ctx.params):
             self.load(ctx)
-        out_dir = Path(tempfile.mkdtemp(prefix="sep-", dir=ctx.cas.root / "tmp"))
+        out_dir = Path(tempfile.mkdtemp(prefix="sep-", dir=ctx.cas.tmp_dir))
         try:
             self.sep.output_dir = str(out_dir)
             if getattr(self.sep, "model_instance", None) is not None:

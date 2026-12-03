@@ -75,5 +75,10 @@ fi
 # allows (dub.core.cpus): one BLAS/OpenMP thread each, not one per host core in sight. The
 # model workers get their own counts (dub.pod.envs).
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+# M19: the store's fast tier on the container disk (dub.store.cas): a job's files and results
+# are written here and copied to the volume after the job; a write on the volume took ~30 ms.
+# dubd and the workers it starts share it.
+export DUB_LOCAL_STORE=${DUB_LOCAL_STORE:-/dub-local}
+mkdir -p "$DUB_LOCAL_STORE"
 echo "== starting dubd"
 exec "$ROOT/envs/core/bin/python" -m dub.pod

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -21,14 +23,23 @@ class Workspace:
     db: JobDB
 
     @classmethod
-    def open(cls, root: Path, db_path: Path | None = None) -> Workspace:
+    def open(cls, root: Path, db_path: Path | None = None, local: Path | None = None) -> Workspace:
+        """`local`: the pod's container disk, the store's fast tier (dub.store.cas)."""
         root = Path(root)
         root.mkdir(parents=True, exist_ok=True)
         return cls(
             root=root,
-            cas=CAS(root / "cas"),
-            memo=Memo(root / "memo"),
+            cas=CAS(root / "cas", local / "cas" if local else None),
+            memo=Memo(root / "memo", local / "memo" if local else None),
             db=JobDB(db_path or root / "dub.sqlite"),
+        )
+
+    def view(self, *, write_local: bool) -> Workspace:
+        """The same workspace, its new files and results written locally or to the volume."""
+        return dataclasses.replace(
+            self,
+            cas=self.cas.view(write_local=write_local),
+            memo=self.memo.view(write_local=write_local),
         )
 
     def job_dir(self, job_id: str) -> Path:
@@ -37,4 +48,11 @@ class Workspace:
         return d
 
 
-__all__ = ["CAS", "Memo", "JobDB", "Workspace"]
+def local_store() -> Path | None:
+    """The pod's fast tier (`DUB_LOCAL_STORE`, set by pod/bootstrap.sh on the container disk);
+    None on the laptop, where the workspace is a local disk already."""
+    value = os.environ.get("DUB_LOCAL_STORE", "")
+    return Path(value) if value else None
+
+
+__all__ = ["CAS", "Memo", "JobDB", "Workspace", "local_store"]

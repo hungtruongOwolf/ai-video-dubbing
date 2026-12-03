@@ -53,6 +53,36 @@ def test_executor_runs_a_provider_through_a_worker(cfg, ws, worker):
     assert isinstance(res, SynthRes) and res.dur_ms == 900 and ws.cas.exists(res.audio_key)
 
 
+def test_a_worker_writes_new_files_where_the_job_writes_them(cfg, tmp_path, monkeypatch):
+    """M19: the job's local_store setting reaches the worker (the body's "store"), and calls
+    that write to different tiers never share a batch."""
+    from dub.store.cas import CAS
+    from dub.worker.server import _Task
+
+    cas = CAS(tmp_path / "vol", tmp_path / "loc")
+    state = WorkerState("fx", ["fake_tts"], cfg, cas)
+    httpd = serve_worker(state, "127.0.0.1", 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    monkeypatch.setenv(
+        "DUB_WORKERS", json.dumps({"fx": f"http://127.0.0.1:{httpd.server_address[1]}"})
+    )
+    hcfg = _http_cfg(cfg)
+    m = hcfg.providers["fake_tts"]
+    req = SynthReq(unit_id="u1", text="xin chào", lang="vi", speaker="S1", target_ms=700)
+    try:
+        local = asyncio.run(Executor(hcfg, cas).run(m, "tts.synthesize", req, {}))
+        req2 = req.model_copy(update={"target_ms": 800})
+        vol = asyncio.run(
+            Executor(hcfg, cas.view(write_local=False)).run(m, "tts.synthesize", req2, {})
+        )
+    finally:
+        httpd.shutdown()
+    assert cas.local_path(local.audio_key).is_file()
+    assert not cas.volume_path(local.audio_key).exists()
+    assert cas.volume_path(vol.audio_key).is_file()
+    assert _Task("p", "op", {}, req, "local").pkey != _Task("p", "op", {}, req, "volume").pkey
+
+
 def test_worker_errors_are_classified(cfg, ws, worker):
     hcfg = _http_cfg(cfg)
     other = hcfg.providers["fake_tts"].model_copy(update={"id": "not_hosted"})

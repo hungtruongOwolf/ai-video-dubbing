@@ -218,7 +218,9 @@ class Ctx:
         """The stored result, or None when this caller now owns computing it (it must call
         `_release(key)` when done, stored or not)."""
         while True:
-            cached = self._lookup(key)
+            # M19: in a thread: on the network volume a lookup is a round trip (3-14 ms), and
+            # the event loop that dispatches every call of the job must not wait on it
+            cached = await asyncio.to_thread(self._lookup, key)
             if cached is not None:
                 return cached
             with _INFLIGHT_LOCK:
@@ -229,10 +231,21 @@ class Ctx:
             # shield: a waiter that is cancelled (its job stopped) must not cancel the shared
             # future, which the owner and every other waiter still use
             await asyncio.shield(asyncio.wrap_future(pending))
-            done = self.ws.memo.get(key)  # stored by the other caller (even in a fresh run)
-            if done is not None and all(self.ws.cas.exists(k) for k in cas_keys(done["result"])):
+            done = await asyncio.to_thread(self._stored, key)  # by the other caller
+            if done is not None:
                 return done
             # the other caller failed: claim it and try ourselves
+
+    def _stored(self, key: str) -> dict[str, Any] | None:
+        """The result another caller stored (even in a fresh run), with its files."""
+        done = self.ws.memo.get(key)
+        if done is not None and all(self.ws.cas.exists(k) for k in cas_keys(done["result"])):
+            return done
+        return None
+
+    async def _store(self, key: str, value: dict[str, Any]) -> None:
+        """Store a result off the event loop (a write to the volume took 29 ms, p95 50 ms)."""
+        await asyncio.to_thread(self.ws.memo.put, key, value)
 
     def _record(self, op, provider, subject, key, hit, started_at, dur_ms) -> None:
         self.stats.append(CallStat(op, provider, subject, key, hit, started_at, dur_ms))
@@ -341,7 +354,7 @@ class Ctx:
         if not isinstance(res, res_type):
             res = res_type.model_validate(res.model_dump())
         self._mine.add(key)
-        self.ws.memo.put(
+        await self._store(
             key,
             {"op": op, "provider": pid, "subject": subject, "result": res.model_dump(mode="json")},
         )
@@ -401,7 +414,7 @@ class Ctx:
                     res = await asyncio.to_thread(fn, *args)
             dur_ms = (time.perf_counter() - t0) * 1000
             self._mine.add(key)
-            self.ws.memo.put(
+            await self._store(
                 key,
                 {
                     "op": op,

@@ -294,6 +294,10 @@ class ThroughputCfg(Cfg):
     # CPU steps (ffmpeg, numpy) a job runs at once; 0: from the container's CPU quota less a
     # core per model worker (dub.core.cpus, M19: 256 at once on a 21-CPU quota throttled it)
     cpu_steps_in_flight: int = 0
+    # M19: on the pod, write the job's files and results to the container disk and copy what
+    # outlives the pod to the network volume after the job (dub.store.tier); false: straight
+    # to the volume, ~30 ms a write (the laptop has no second tier: no effect there)
+    local_store: bool = True
 
 
 class TranslateCfg(Cfg):

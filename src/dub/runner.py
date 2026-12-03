@@ -42,6 +42,9 @@ class RunOptions:
     keep_original_audio: bool = False  # the original language as a second audio track
     hardsubs: bool = True  # read subtitles burned into the picture (Chinese sources)
     config_dir: Path | None = None
+    # the pod copies the job's audio results to its volume after the job (M19): off when the
+    # video is forgotten on the pod once downloaded (dub run without --keep-on-pod)
+    keep_audio: bool = True
 
 
 @dataclass
@@ -222,7 +225,7 @@ def _run_remote(
         "speakers_hint": spec.speakers_hint, "subs_only": spec.subs_only,
         "use": opts.use, "fake": opts.fake, "export": spec.export,
         "analysis_only": spec.analysis_only, "confirm_cast": spec.confirm_cast,
-        "fresh": spec.fresh, "params": spec.params,
+        "fresh": spec.fresh, "params": spec.params, "keep_audio": opts.keep_audio,
         "edits": [e.model_dump(mode="json") for e in spec.edits],
         "hardsubs": [c.model_dump() for c in spec.hardsubs],
     }  # fmt: skip

@@ -371,6 +371,7 @@ def _opts(a, **over) -> RunOptions:
         confirm_cast=getattr(a, "confirm_cast", False), config_dir=a.config_dir,
         keep_original_audio=getattr(a, "keep_original_audio", False),
         hardsubs=not getattr(a, "no_hardsubs", False), fresh=getattr(a, "fresh", False),
+        keep_audio=getattr(a, "keep_on_pod", True),
         **over,
     )  # fmt: skip
 
@@ -924,6 +925,7 @@ def cmd_bench_speed(a) -> int:
         opts = RunOptions(
             video=a.target, tgt=a.tgt, src=a.src, profile=a.profile, remote=a.remote,
             fake=a.fake, config_dir=a.config_dir, use=a.use, fresh=a.fresh, params=a.param,
+            keep_audio=not a.fresh,  # a timing run: its audio stays on the pod's own disk
         )  # fmt: skip
         job = run_video(opts, Workspace.open(a.workspace), log=print).job_dir
     media_s = None

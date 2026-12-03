@@ -170,6 +170,10 @@ throughput:
   # 87.8 s on the same lines with far fewer back-checks to compute (cached).
   units_in_flight: 24
   parallel_retakes: false
+  # M19: the job's files and results on the pod's container disk, what outlives the pod copied
+  # to the network volume after the job. On the volume a result took 29 ms to store (p95 50 ms)
+  # and 3-14 ms to look up, 30x the container disk, ~15 000 times a job on its event loop.
+  local_store: true
 
 # Used when no rule matches and the langpack has no chain for the op.
 # Real speech models arrive in M1; until then use --fake for those ops.

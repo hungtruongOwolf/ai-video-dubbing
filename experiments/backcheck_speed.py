@@ -14,9 +14,9 @@ of 16) in each arm:
 Per arm: seconds per take, CER against the text, and how many QA verdicts (CER over
 qa.cer_max) differ from f16_b5's.
 
-Pod (asr env, the repo's src on the path):
-    cd /workspace/dub/repo && ../envs/asr/bin/python experiments/backcheck_speed.py \\
-        ../ws/jobs/<job> [--takes 160]
+Pod (asr env, the repo's src on the path; `dub exp` runs the core env, without CTranslate2):
+    cd /workspace/dub/repo && DUB_LOCAL_STORE=/dub-local ../envs/asr/bin/python \\
+        experiments/backcheck_speed.py ../ws/jobs/<job> [--takes 160]
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ from dub.ops import media  # noqa: E402
 from dub.ops.align import cer  # noqa: E402
 from dub.ops.qa import plausible  # noqa: E402
 from dub.providers.asr_whisper import FasterWhisperASR  # noqa: E402
-from dub.store import Workspace  # noqa: E402
+from dub.store import Workspace, local_store  # noqa: E402
 
 ARMS = {
     "f16_b5": {"compute_type": "float16", "beam_size": 5},
@@ -56,7 +56,7 @@ def main() -> None:
     a = ap.parse_args()
     cfg = load_config()
     cas = Workspace.open(Path(os.environ.get("DUB_ROOT", "/workspace/dub")) / "ws",
-                         db_path=Path("/tmp/exp.sqlite")).cas  # fmt: skip
+                         db_path=Path("/tmp/exp.sqlite"), local=local_store()).cas  # fmt: skip
     rows = json.loads((a.job / "units.json").read_text(encoding="utf-8"))
     takes = []
     for r in rows:

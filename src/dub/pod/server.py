@@ -49,7 +49,7 @@ from dub.core.router import parse_overrides
 from dub.ops.preview import cut_mp3
 from dub.pod.envs import EnvManager
 from dub.pod.gpu import GpuSampler, total_memory_mib
-from dub.store import Workspace
+from dub.store import Workspace, local_store
 from dub.worker.protocol import get_json
 
 JOB_FILES = {
@@ -92,10 +92,45 @@ class Jobs:
         # Several videos at once (`dub run A B C`): one job analyses (separation, ASR,
         # speakers: the VRAM peaks) while the others translate (LLM, GPU idle) or voice.
         self.phase_a = threading.Semaphore(max(1, cfg.dub.throughput.analyses_at_once))
+        self.persists: list[threading.Thread] = []  # copies to the volume after jobs (M19)
 
     def running(self) -> int:
         with self.lock:
             return sum(1 for j in self.jobs.values() if j["status"] in ("queued", "running"))
+
+    def persisting(self) -> bool:
+        with self.lock:
+            self.persists = [t for t in self.persists if t.is_alive()]
+            return bool(self.persists)
+
+    def wait_persists(self) -> None:
+        """A clean-up waits for the copies to the volume of the jobs before it."""
+        with self.lock:
+            threads = list(self.persists)
+        for t in threads:
+            t.join()
+
+    def _persist(self, job_id: str, job_dir: Path, spec: JobSpec, keep_audio: bool) -> None:
+        """After a job: its results (and with `keep_audio` its files) from the container disk
+        to the volume, in the background (dub.store.tier)."""
+        from dub.store.gc import CALLS_FILE
+        from dub.store.tier import LOCAL_KEEP_BYTES, drop_copied, persist
+
+        try:
+            keys = (job_dir / CALLS_FILE).read_text(encoding="utf-8").split()
+        except OSError:
+            keys = []
+        extra = [k for k in (spec.audio_key, spec.transcript_key) if k]
+        try:
+            rep = persist(self.ws, keys, keep_audio=keep_audio, extra_keys=extra)
+            freed = drop_copied(self.ws, LOCAL_KEEP_BYTES)
+            self.jobs[job_id]["persist"] = {**rep.as_dict(), "local_freed_mb": round(freed / 1e6)}
+            print(f"[dubd] {job_id}: copied to the volume {rep.as_dict()}", flush=True)
+        except Exception as e:  # noqa: BLE001 - the job is done; the cache just stays local
+            traceback.print_exc()
+            self.jobs[job_id]["persist"] = {"error": f"{type(e).__name__}: {e}"}
+        finally:
+            self.touch()
 
     def submit(self, body: dict[str, Any]) -> str:
         spec = JobSpec(
@@ -116,6 +151,9 @@ class Jobs:
             hardsubs=[HardsubCue.model_validate(c) for c in body.get("hardsubs") or []],
         )
         overrides = overrides_for(self.cfg, list(body.get("use", [])), bool(body.get("fake")))
+        # its audio results kept on the volume after the job: off when the laptop forgets the
+        # video once it has the dub (dub run without --keep-on-pod); on for older laptops
+        keep_audio = bool(body.get("keep_audio", True))
         job_id = uuid.uuid4().hex[:12]
         with self.lock:
             self.jobs[job_id] = {
@@ -125,7 +163,9 @@ class Jobs:
                 "error": None,
                 "created": time.time(),
             }
-        threading.Thread(target=self._run, args=(job_id, spec, overrides), daemon=True).start()
+        threading.Thread(
+            target=self._run, args=(job_id, spec, overrides, keep_audio), daemon=True
+        ).start()
         return job_id
 
     def _log(self, job_id: str, line: str) -> None:
@@ -133,7 +173,7 @@ class Jobs:
             self.jobs[job_id]["log"].append(f"{time.strftime('%H:%M:%S')} {line}")
         self.touch()
 
-    def _run(self, job_id: str, spec: JobSpec, overrides) -> None:
+    def _run(self, job_id: str, spec: JobSpec, overrides, keep_audio: bool = True) -> None:
         job = self.jobs[job_id]
         try:
             if self.envs.started and not self.envs.settled.is_set():
@@ -186,6 +226,13 @@ class Jobs:
                 "cache_hits": res.cache_hits,
                 "gpu": gpu.summary(),
             }
+            if self.ws.memo.local is not None:
+                t = threading.Thread(
+                    target=self._persist, args=(job_id, res.job_dir, spec, keep_audio), daemon=True
+                )
+                with self.lock:
+                    self.persists.append(t)
+                t.start()
             job["status"] = "done"
         except Exception as e:  # noqa: BLE001 - report every failure to the laptop
             traceback.print_exc()
@@ -298,7 +345,7 @@ class DubServer:
             installing = self.envs.started and not self.envs.settled.is_set()
             # a clean-up (gc, forget) counts too: a sweep of a big CAS on the network volume ran
             # past the idle limit and the pod terminated itself in the middle of it (M19)
-            cleaning = self.gc_state.get("status") == "running"
+            cleaning = self.gc_state.get("status") == "running" or self.jobs.persisting()
             if (self.jobs.running() or installing or cleaning or self._workers_busy()
                     or self._heartbeat_busy()):  # fmt: skip
                 self.touch()
@@ -511,6 +558,7 @@ def make_handler(srv: DubServer):
                     def forget() -> None:
                         from dub.store.gc import forget_jobs
 
+                        srv.jobs.wait_persists()  # the job's copy to the volume ends first
                         try:
                             rep = forget_jobs(srv.ws, jobs, extra_keys=keys, dry_run=dry)
                             srv.gc_state = {"status": "done", "report": rep.as_dict()}
@@ -565,7 +613,10 @@ def main() -> int:
     ws_root = root / "ws"
     # The SQLite index stays on the container disk: SQLite locking is unreliable on a network
     # file system, and the index can be rebuilt from CAS + memo anyway.
-    ws = Workspace.open(ws_root, db_path=Path(os.environ.get("DUB_DB", "/tmp/dub.sqlite")))
+    # M19: the container disk is the store's fast tier (DUB_LOCAL_STORE, pod/bootstrap.sh)
+    ws = Workspace.open(
+        ws_root, db_path=Path(os.environ.get("DUB_DB", "/tmp/dub.sqlite")), local=local_store()
+    )
     mem = total_memory_mib()
     if mem:  # the pipeline frees phase-A models on small GPUs (throughput.free_phase_a_models)
         os.environ["DUB_GPU_MEM_MIB"] = str(mem)

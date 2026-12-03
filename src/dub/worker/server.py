@@ -36,6 +36,7 @@ from pydantic import ValidationError
 from dub.contracts.v1 import OPS
 from dub.core.config import Config, load_config
 from dub.core.provider_api import ProviderError, RunCtx
+from dub.store import local_store
 from dub.store.cas import CAS
 
 # One model loads at a time in a worker process. A call for OmniVoice that arrived before the
@@ -63,11 +64,12 @@ def _eager_imports() -> None:
 
 
 class _Task:
-    __slots__ = ("pid", "op", "params", "pkey", "req", "done", "result", "error")
+    __slots__ = ("pid", "op", "params", "pkey", "req", "store", "done", "result", "error")
 
-    def __init__(self, pid: str, op: str, params: dict[str, Any], req: Any):
-        self.pid, self.op, self.params, self.req = pid, op, params, req
-        self.pkey = json.dumps(params, sort_keys=True, default=str)
+    def __init__(self, pid: str, op: str, params: dict[str, Any], req: Any, store: str = "local"):
+        self.pid, self.op, self.params, self.req, self.store = pid, op, params, req, store
+        # calls batch together only with the same params and the same place for new files
+        self.pkey = json.dumps(params, sort_keys=True, default=str) + "|" + store
         self.done = threading.Event()
         self.result: Any = None
         self.error: BaseException | None = None
@@ -115,6 +117,7 @@ class WorkerState:
         self.allowed = set(providers)
         self.cfg = cfg
         self.cas = cas
+        self.cas_volume = cas.view(write_local=False)  # a job with local_store off
         self.instances: dict[str, Any] = {}
         self.lock = threading.Lock()
         self.queue: list[_Task] = []
@@ -126,9 +129,12 @@ class WorkerState:
         self._runner: threading.Thread | None = None
 
     # ------------------------------------------------------------ the model runner
-    def submit(self, pid: str, op: str, params: dict[str, Any], req: Any) -> Any:
-        """Queue one call for the runner thread and wait for its result."""
-        task = _Task(pid, op, params, req)
+    def submit(
+        self, pid: str, op: str, params: dict[str, Any], req: Any, store: str = "local"
+    ) -> Any:
+        """Queue one call for the runner thread and wait for its result. `store`: where new
+        files go, the container disk ("local") or the volume (the job's choice, M19)."""
+        task = _Task(pid, op, params, req, store)
         with self.cv:
             if self._runner is None:
                 self._runner = threading.Thread(target=self._loop, daemon=True)
@@ -204,8 +210,9 @@ class WorkerState:
         if len(batch) > 1 and hasattr(inst, "run_batch"):
             try:
                 results = inst.run_batch(
-                    first.op, [t.req for t in batch], self.ctx(first.pid, first.params)
-                )
+                    first.op, [t.req for t in batch],
+                    self.ctx(first.pid, first.params, first.store),
+                )  # fmt: skip
                 for t, r in zip(batch, results, strict=True):
                     t.result = r
                 return
@@ -214,7 +221,7 @@ class WorkerState:
                 _release_gpu_cache()  # a batch that ran out of memory may fit one by one
         for t in batch:
             try:
-                t.result = inst.run(t.op, t.req, self.ctx(t.pid, t.params))
+                t.result = inst.run(t.op, t.req, self.ctx(t.pid, t.params, t.store))
             except BaseException as e:  # noqa: BLE001 - reported to that caller
                 t.error = _classify(e)
 
@@ -241,9 +248,9 @@ class WorkerState:
         _release_gpu_cache()
         return True
 
-    def ctx(self, pid: str, params: dict[str, Any]) -> RunCtx:
+    def ctx(self, pid: str, params: dict[str, Any], store: str = "local") -> RunCtx:
         return RunCtx(
-            cas=self.cas,
+            cas=self.cas if store == "local" else self.cas_volume,
             manifest=self.cfg.providers[pid],
             params=params,
             prompts_dir=self.cfg.prompts_dir,
@@ -390,7 +397,7 @@ def make_handler(state: WorkerState):
                 return self._error(400, "bad_input", f"invalid request: {e}")
             params = body.get("params") or {}
             try:
-                res = state.submit(pid, op, params, req)
+                res = state.submit(pid, op, params, req, str(body.get("store") or "local"))
             except ProviderError as e:
                 return self._error(500, e.kind, str(e), e.retryable)
             except Exception as e:  # noqa: BLE001
@@ -424,9 +431,11 @@ def main(argv: list[str] | None = None) -> int:
 
     cfg = load_config(a.config_dir)
     _eager_imports()  # before the server and preload threads start (see _LOAD_LOCK)
+    local = local_store()  # the container disk, the CAS's fast tier on the pod (M19)
     state = WorkerState(
-        a.env, [p for p in a.providers.split(",") if p], cfg, CAS(Path(a.workspace) / "cas")
-    )
+        a.env, [p for p in a.providers.split(",") if p], cfg,
+        CAS(Path(a.workspace) / "cas", local / "cas" if local else None),
+    )  # fmt: skip
     # Serve at once and load the models behind: health lists each model as it loads, and a
     # call for a model already loaded runs while the others still load.
     server = serve(state, a.host, a.port)

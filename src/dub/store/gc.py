@@ -103,7 +103,7 @@ def referenced_keys(ws: Workspace, skip: frozenset[str] | set[str] = frozenset()
         except (OSError, json.JSONDecodeError):
             return []  # a broken memo entry is a cache miss anyway
 
-    files = [f for f in ws.memo.root.glob("*/*.json") if f.stem not in skip]
+    files = [f for f in ws.memo.files() if f.stem not in skip]  # both tiers on the pod
     for found in _parallel(refs, files):
         keys.update(found)
     sources = ws.root / "sources.json"
@@ -126,12 +126,12 @@ def evict(ws: Workspace, older_than_s: float, rep: GcReport, dry_run: bool = Fal
             if not cas_keys(json.loads(f.read_text(encoding="utf-8")).get("result")):
                 return None  # no files behind it: cheap to keep, maybe costly to redo
             if not dry_run:
-                f.unlink()
+                ws.memo.delete(f.stem)  # both tiers
             return "evicted"
         except (OSError, json.JSONDecodeError) as e:
             return f"memo {f.name}: {e}"
 
-    for out in _parallel(one, list(ws.memo.root.glob("*/*.json"))):
+    for out in _parallel(one, list(ws.memo.files())):
         if out == "evicted":
             rep.evicted += 1
         elif out:
@@ -167,12 +167,9 @@ def forget_jobs(
         rep.evicted += 1
     keep = referenced_keys(ws, skip=dropped)
     for k in sorted(files - keep):
-        path = ws.cas.path(k)
         try:
-            if path.is_file():
-                size = path.stat().st_size
-                if not dry_run:
-                    path.unlink()
+            size = ws.cas.remove(k, dry_run=dry_run)  # the volume's copy and the local one
+            if size:
                 rep.deleted += 1
                 rep.freed_bytes += size
         except OSError as e:

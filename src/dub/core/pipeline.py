@@ -106,7 +106,7 @@ from dub.core.ctx import Ctx
 from dub.core.executor import Executor
 from dub.core.provider_api import ProviderError
 from dub.core.router import Router, RoutingError
-from dub.core.trace import Tracer
+from dub.core.trace import LoopLag, Tracer
 from dub.ops import address as address_ops
 from dub.ops import diarize as diar_ops
 from dub.ops import edits as edits_ops
@@ -244,6 +244,10 @@ async def run_job(
         spec = dataclasses.replace(
             spec, params={k: v for k, v in spec.params.items() if k != "dub"}
         )
+    # M19: on the pod the job's files and results go to the container disk; what outlives
+    # the pod is copied to the volume after the job (dub.store.tier). Off: to the volume.
+    ws = ws.view(write_local=cfg.dub.throughput.local_store)
+    lag = LoopLag().start()
     profile_name = spec.profile or cfg.dub.profile
     profile = cfg.profile(profile_name)
     t = cfg.dub.timing
@@ -2016,6 +2020,7 @@ async def run_job(
         metrics["untranslated_original"] = len(lost)
     if self_refs.rows:
         metrics["self_refs"] = _self_ref_metrics(self_refs)
+    metrics["event_loop"] = lag.stop()
     result = JobResult(
         job_id=job_id,
         job_dir=job_dir,

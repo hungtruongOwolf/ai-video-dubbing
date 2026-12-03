@@ -98,6 +98,9 @@ class Executor:
             "op": op,
             "params": params,
             "request": req.model_dump(mode="json"),
+            # where the worker writes new files: the container disk, as this job does, or the
+            # volume (dub.yaml throughput.local_store off); not part of the call key
+            "store": "volume" if self.cas.home == self.cas.root else "local",
         }
         sem = self._sems.setdefault(m.id, asyncio.Semaphore(m.limits.max_concurrency))
         async with sem:

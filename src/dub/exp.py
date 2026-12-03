@@ -30,8 +30,10 @@ def start_command(script: str, args: list[str], log_path: str) -> str:
     """The shell line that runs the script in the background on the pod."""
     run = " ".join(shlex.quote(x) for x in ["../envs/core/bin/python", script, *args])
     inner = f"{run} > {shlex.quote(log_path)} 2>&1; echo {DONE} $? >> {shlex.quote(log_path)}"
-    return (f"cd {POD_ROOT}/repo && DUB_EXP_DATA={EXP_DATA} nohup bash pod/busy.sh "
-            f"sh -c {shlex.quote(inner)} > /dev/null 2>&1 &")  # fmt: skip
+    # DUB_LOCAL_STORE: the container disk's tier dubd writes to (pod/bootstrap.sh), for an
+    # experiment that opens the workspace with dub.store.local_store() to read a job's files
+    return (f"cd {POD_ROOT}/repo && DUB_EXP_DATA={EXP_DATA} DUB_LOCAL_STORE=/dub-local "
+            f"nohup bash pod/busy.sh sh -c {shlex.quote(inner)} > /dev/null 2>&1 &")  # fmt: skip
 
 
 def put_command(path: str) -> str:
