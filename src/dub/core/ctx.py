@@ -38,6 +38,7 @@ from typing import Any, TypeVar
 from pydantic import BaseModel
 
 from dub.contracts import v1
+from dub.core import cpus
 from dub.core.config import Config, ProviderManifest
 from dub.core.executor import Executor
 from dub.core.keys import call_key, hash_bytes
@@ -166,6 +167,12 @@ class Ctx:
         self.fresh = fresh
         self._mine: set[str] = set()
         self.overrides = params or {}  # --param provider.key=value, part of the call keys
+        # M19: CPU steps at once, from the container's CPU quota (dub.core.cpus): waiting for a
+        # slot holds no thread (the job's threads also wait on the model workers)
+        tp = cfg.dub.throughput
+        self.cpu_slots = asyncio.Semaphore(
+            tp.cpu_steps_in_flight or cpus.cpu_step_slots(cpus.effective_cpus())
+        )
         self.routes: list[v1.RouteTrace] = []
         self.stats: list[CallStat] = []
         self._prompt_cache: dict[str, str] = {}
@@ -387,10 +394,11 @@ class Ctx:
             self._record(op, provider, subject, key, True, time.time(), 0.0)
             return res_type.model_validate(cached["result"])
         try:
-            started, t0 = time.time(), time.perf_counter()
             args = (req, self.ws.cas) if with_cas else (req,)
-            with self.tracer.span(op, "cpu", {"subject": subject}):
-                res = await asyncio.to_thread(fn, *args)
+            async with self.cpu_slots:
+                started, t0 = time.time(), time.perf_counter()
+                with self.tracer.span(op, "cpu", {"subject": subject}):
+                    res = await asyncio.to_thread(fn, *args)
             dur_ms = (time.perf_counter() - t0) * 1000
             self._mine.add(key)
             self.ws.memo.put(

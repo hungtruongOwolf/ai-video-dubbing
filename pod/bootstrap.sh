@@ -71,5 +71,9 @@ if [ "${DUB_MPS:-0}" = "1" ] && command -v nvidia-cuda-mps-control >/dev/null; t
   mkdir -p "$CUDA_MPS_PIPE_DIRECTORY" "$CUDA_MPS_LOG_DIRECTORY"
   nvidia-cuda-mps-control -d && echo "== CUDA MPS daemon started" || echo "== CUDA MPS failed to start"
 fi
+# M19: dubd runs a job's CPU steps (ffmpeg, numpy) side by side, as many as the CPU quota
+# allows (dub.core.cpus): one BLAS/OpenMP thread each, not one per host core in sight. The
+# model workers get their own counts (dub.pod.envs).
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
 echo "== starting dubd"
 exec "$ROOT/envs/core/bin/python" -m dub.pod

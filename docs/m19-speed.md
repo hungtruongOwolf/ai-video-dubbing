@@ -153,3 +153,16 @@ The takes are not the same samples (another numerical path), and measure the sam
 what a resample moves. Not in the dub yet: the owner's ears first (kit nghe-flashinfer, 16
 lines), and the env adds ~9.5 GB (torch for CUDA 12.9 and FlashInfer's 2.9 GB of kernels) to a
 network volume with ~8 GB free.
+
+### FlashInfer in the dub, and the CPU quota
+
+A/B on one pod (f5f3aff, fresh runs one after the other): voicing 667 s without FlashInfer,
+655 s with it, although the TTS calls waited 28% less in total (131 765 -> 95 089 s summed)
+and the back-checks 69% less. That pod was slow everywhere (job 1459 s against 1128 s on an
+earlier pod; decoding 2x, the CPU steps 2-7x slower: pitch tracking 37 s a call against 5).
+It saw 100 host cores under a cgroup quota of 21.25 CPUs: every library sized its threads for
+100 cores, the job ran up to 256 CPU steps at once, and the kernel throttled the container in
+8.5% of its periods (98 CPU-minutes held back over the two runs; the ASR worker alone burnt
+122 CPU-minutes). The workers feeding the GPU starved with the rest: the GPU was 44% busy
+while voicing. Now (dub.core.cpus): CPU steps at once = the quota less a core per model worker
+(15 there), BLAS/OpenMP threads 1 in dubd and quota/workers (1-4) in each model worker.

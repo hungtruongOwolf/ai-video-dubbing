@@ -27,6 +27,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from dub.core import cpus
 from dub.core.config import Config, worker_of
 from dub.worker.protocol import get_json
 
@@ -252,6 +253,10 @@ class EnvManager:
         if libs:
             env["LD_LIBRARY_PATH"] = ":".join(libs + [env.get("LD_LIBRARY_PATH", "")]).rstrip(":")
         env["PYTHONUNBUFFERED"] = "1"
+        # M19: thread pools sized from the container's CPU quota, not from the host's cores
+        # in sight (dub.core.cpus): 100 cores seen under a 21-CPU quota throttled the pod
+        threads = str(cpus.worker_threads(cpus.effective_cpus(), len(self.envs) or 6))
+        env.update({var: threads for var in cpus.THREAD_VARS})
         gpus = gpu_for(e.name, int(os.environ.get("DUB_GPU_COUNT", "1") or 1))
         if gpus is not None:
             env["CUDA_VISIBLE_DEVICES"] = gpus

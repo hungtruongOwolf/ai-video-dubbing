@@ -291,6 +291,9 @@ class ThroughputCfg(Cfg):
     parallel_retakes: bool = False  # M10 A/B: slower (more work queued, same choices)
     # dubd: jobs analysing at once (separation, ASR, speakers); the others translate or voice
     analyses_at_once: int = 1
+    # CPU steps (ffmpeg, numpy) a job runs at once; 0: from the container's CPU quota less a
+    # core per model worker (dub.core.cpus, M19: 256 at once on a 21-CPU quota throttled it)
+    cpu_steps_in_flight: int = 0
 
 
 class TranslateCfg(Cfg):
