@@ -515,3 +515,25 @@ overflows, end rises the same or better; cer_p95 up in zh-interview (0.077 -> 0.
 es-spontaneous (0.074 -> 0.127), under cer_max: the takes a fast reader passes keep its CER,
 which runs higher (no language model). The measure changed reader, not the audio: the eval's
 baseline is this run from now on (the earlier one kept as baseline_fi_pho.json).
+
+## Pods in any data center (c3447f0, 5d62dfc)
+
+The network volume pins a pod to EU-RO-1. On 2026-12-03 that data center had none of the
+fast GPUs (the RTX PRO 4500 only there and not always, the 5090 only in EUR-NO-1) and a
+benchmark got an L4: the 38-minute drama 985-1334 s against 623 s, at about the same price.
+Now: the fast GPUs with the volume, then the fast GPUs in any data center without it, then the
+slow ones (pod.local.yaml `slow_gpus`: the L4) likewise.
+
+`dub up --anywhere` on 2026-12-03: no RTX PRO 4500 anywhere, an RTX 4090 in US-CA-2 ($0.89/h):
+**ready after 280 s**, every env and model installed from nothing (uv cache 28 GB, models
+11 GB, 41 of its 150 GB disk), faster than the boots with the volume that day (344-611 s): the
+volume (a network filesystem) is slower than a local disk and the data center's internet. The
+eval on it ran in ~7 minutes, everything computed again (new translations, another GPU): 18
+measures better, 13 worse, 57 the same; sim_p50 up in 6 of 8 cases, QA failures 6 -> 8,
+cut-offs 3 -> 7 over the cases (zh-short-drama 0 -> 3, zh-drama 2 -> 0): to watch, one run
+cannot tell the GPU from the new translations.
+
+What a pod without the volume lacks is the cache. Carrying the text results to the laptop and
+back would not help: on another GPU the separation's bits differ, so every key after it does.
+So a run that needs the cache rents with the volume only: a re-render of corrected lines (the
+translation the corrections were made on) and a series (its actors are kept there).
