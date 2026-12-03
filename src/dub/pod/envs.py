@@ -263,6 +263,11 @@ class EnvManager:
         env.setdefault("CUDA_CACHE_PATH", str(cache / "cuda"))
         env.setdefault("CUDA_CACHE_MAXSIZE", str(4 << 30))
         env.setdefault("TORCHINDUCTOR_CACHE_DIR", str(cache / "inductor"))
+        # No compiled kernels downloaded from the Hugging Face Hub (transformers' activation
+        # layers ask the `kernels` library for kernels-community/activation): the pod runs no
+        # binary it did not install, and no model needs one (2026-12-03: G-OmniVoice failed on
+        # that kernel's publisher check; its own repository holds no code at all).
+        env["DISABLE_KERNEL_MAPPING"] = "1"
         cmd = [
             str(venv / "bin" / "python"),
             "-m",
