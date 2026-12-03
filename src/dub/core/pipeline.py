@@ -3140,13 +3140,21 @@ async def _self_refs(
         # back-checks and ~250 of the 641 language passes.
         checked: set[tuple[int, int]] = set()
 
-        async def full(jk: tuple[int, int]) -> bool:
+        async def check_one(jk: tuple[int, int]) -> bool:
             if jk in rest_of:
                 await rest_of.pop(jk)()
             await gendered
             checked.add(jk)
             voiced[jk].failed = verdict(jk)
             return not voiced[jk].failed
+
+        checking: dict[tuple[int, int], asyncio.Task] = {}
+
+        async def full(jk: tuple[int, int]) -> bool:
+            """A candidate checked once, whichever walk asks first (a clip's walks run at once)."""
+            if jk not in checking:
+                checking[jk] = asyncio.create_task(check_one(jk))
+            return await _await_shared(checking[jk])
 
         async def walk(jks: list[tuple[int, int]], score: Callable[[Any], float | None]) -> int:
             """Check in rank order until `keep` pass (and the ties of the last); passes."""
@@ -3160,9 +3168,12 @@ async def _self_refs(
             i = 0
             while i < len(todo):
                 if len(passed) >= keep:
-                    if key(todo[i]) != key(passed[keep - 1]):  # past the last one kept
+                    bound = key(passed[keep - 1])
+                    if key(todo[i]) != bound:  # past the last one kept
                         break
-                    wave = todo[i : i + 1]
+                    # every candidate tied with the last one kept, at once (emotion
+                    # probabilities tie at 1.0 often: one at a time they made long chains)
+                    wave = [jk for jk in todo[i:] if key(jk) == bound]
                 else:
                     # M19: WALK_SPARE more than still needed at once: fewer rounds one after
                     # another (on the drama's candidates the deepest walk is 7 rounds with none
@@ -3181,13 +3192,19 @@ async def _self_refs(
             def of(lab: str | None) -> list[tuple[int, int]]:
                 return [(j, k) for k in ks if voiced[(j, k)].emotion == lab]
 
-            got = await walk(of(own), lambda c: c.p_emotion) if own else 0
-            if not got:  # the neutral pick (a walk with no pass checks them all: relaxed)
-                await walk(of(None), lambda c: c.sim)
-            for lab in sorted(
-                line_needs.get(clips[j].audio_key, set()) - ({own} if got else set())
-            ):
-                await walk(of(lab), lambda c: c.p_emotion)
+            async def own_then_neutral() -> None:
+                got = await walk(of(own), lambda c: c.p_emotion) if own else 0
+                if not got:  # the neutral pick (a walk with no pass checks them all: relaxed)
+                    await walk(of(None), lambda c: c.sim)
+
+            # M19: the emotions the clip's lines need are other candidates: walked beside it,
+            # not after it (one after another a clip needing three emotions took 6+ rounds; the
+            # drama's walk 100 s). Its own emotion is the first walk's: when nothing of it
+            # passed, that walk checked every one of them already.
+            needs = sorted(line_needs.get(clips[j].audio_key, set()) - {own})
+            await asyncio.gather(
+                own_then_neutral(), *(walk(of(lab), lambda c: c.p_emotion) for lab in needs)
+            )
 
         await asyncio.gather(*(clip_walk(j) for j in sorted({j for j, _ in order})))
         await gendered
