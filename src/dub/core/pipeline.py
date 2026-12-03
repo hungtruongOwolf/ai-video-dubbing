@@ -624,7 +624,10 @@ async def run_job(
     line_label: dict[str, str] = {}  # line -> its clear emotion, for its reference (M16)
 
     def launch_self_refs(
-        refs: RefBank, line_refs: dict[str, VoiceRef], genders: dict[str, str] | asyncio.Future
+        refs: RefBank,
+        line_refs: dict[str, VoiceRef],
+        genders: dict[str, str] | asyncio.Future,
+        names: dict[str, str] | asyncio.Future,
     ) -> asyncio.Task | None:
         if not (vc.self_ref and not spec.subs_only):
             return None
@@ -654,41 +657,61 @@ async def run_job(
                 if lab in tgt_lp.self_ref_emotion and p >= emotion_ops.CLEAR_P and clip:
                     line_label[u.id] = lab
                     line_needs.setdefault(clip.audio_key, set()).add(lab)
-        if series_actors:  # dub run --series: the actors heard in earlier episodes
-            cents = {r.speaker: r.centroid for r in refs.refs if r.speaker in used and r.centroid}
-            series_matched.clear()
-            series_matched.update(series_ops.match(cents, series_actors, vc.series_match_min,
-                                                   vc.series_margin))  # fmt: skip
-        reuse = [c for c in clips if c.speaker in series_matched]
-        clips = [c for c in clips if c.speaker not in series_matched]
-        task = asyncio.create_task(
-            _self_refs(
-                cx,
-                refs,
-                clips,
-                tgt_lp,
-                spec.tgt_lang,
-                lid_ok(),
-                genders,
-                log,
-                clip_emotion,
-                emotion_labels,
-                line_needs,
-            )  # fmt: skip
-        )
-        if not reuse:
-            return task
-        by_key, by_emotion = series_ops.given(reuse, series_matched, series_actors, clip_emotion)
-        series_reused[:] = [c.audio_key for c in reuse]
-        found = ", ".join(f"{s} = {a} ({sim:.2f})"
-                          for s, (a, sim) in sorted(series_matched.items()))  # fmt: skip
-        log(f"      series {spec.series!r}: {found}; {len(reuse)} clips voiced from the actors' "
-            f"stored references, {len(clips)} clips get theirs built")  # fmt: skip
+
+        def build(cs: list[VoiceRef]) -> asyncio.Task:
+            return asyncio.create_task(_self_refs(
+                cx, refs, cs, tgt_lp, spec.tgt_lang, lid_ok(), genders, log, clip_emotion,
+                emotion_labels, line_needs,
+            ))  # fmt: skip
+
+        series_matched.clear()
+        if not series_actors:
+            return build(clips)
+        # dub run --series: the actors heard in earlier episodes. A voice clearly one actor's
+        # is that actor now; a voice near several (similar voices: two actresses of the drama
+        # at 0.89) waits for the cast sheet's names (dub.ops.series.by_name)
+        cents = {r.speaker: r.centroid for r in refs.refs if r.speaker in used and r.centroid}
+        series_matched.update(series_ops.match(cents, series_actors, vc.series_match_min,
+                                               vc.series_margin))  # fmt: skip
+        maybe = {s: c for s, c in series_ops.candidates(cents, series_actors,
+                                                         vc.series_match_min).items()
+                 if s not in series_matched and c}  # fmt: skip
+        now = build([c for c in clips if c.speaker not in series_matched
+                     and c.speaker not in maybe])  # fmt: skip
 
         async def with_series() -> SelfRefs:
-            built = await task
-            return SelfRefs({**built.by_key, **by_key}, built.rows,
-                            {**built.by_emotion, **by_emotion})  # fmt: skip
+            late: asyncio.Task | None = None
+            try:
+                if maybe:
+                    got = names if isinstance(names, dict) else await names
+                    taken = {a for a, _ in series_matched.values()}
+                    series_matched.update(series_ops.by_name(maybe, got, series_actors, taken))
+                    rest = [c for c in clips if c.speaker in maybe
+                            and c.speaker not in series_matched]  # fmt: skip
+                    late = build(rest) if rest else None
+                reuse = [c for c in clips if c.speaker in series_matched]
+                series_reused[:] = [c.audio_key for c in reuse]
+                found = ", ".join(f"{s} = {a} ({sim:.2f})"
+                                  for s, (a, sim) in sorted(series_matched.items()))  # fmt: skip
+                log(f"      series {spec.series!r}: {found or 'nobody known'}; {len(reuse)} "
+                    f"clips voiced from the actors' stored references, "
+                    f"{len(clips) - len(reuse)} clips get theirs built")  # fmt: skip
+                parts = [await now] + ([await late] if late is not None else [])
+            except BaseException:
+                for t in (now, late):
+                    if t is not None:
+                        t.cancel()
+                raise
+            by_key, by_emotion = series_ops.given(reuse, series_matched, series_actors,
+                                                  clip_emotion)  # fmt: skip
+            out = SelfRefs({}, [], {})
+            for b in parts:
+                out.by_key.update(b.by_key)
+                out.rows.extend(b.rows)
+                out.by_emotion.update(b.by_emotion)
+            out.by_key.update(by_key)
+            out.by_emotion.update(by_emotion)
+            return out
 
         return asyncio.create_task(with_series())
 
@@ -699,19 +722,21 @@ async def run_job(
     # self-references. The same calls with the same requests: the same references.
     early = calib is not None and not refs.alternates
     cast_genders: asyncio.Future = asyncio.get_running_loop().create_future()
+    cast_names: asyncio.Future = asyncio.get_running_loop().create_future()  # dub run --series
     early_voices: asyncio.Task | None = None
     self_task: asyncio.Task | None = None
     if early:
 
         async def voices_now() -> tuple[list[VoiceRef], dict[str, VoiceRef], asyncio.Task | None]:
             st, lr = await delivery_refs(refs)
-            return st, lr, launch_self_refs(refs, lr, cast_genders)
+            return st, lr, launch_self_refs(refs, lr, cast_genders, cast_names)
 
         early_voices = asyncio.create_task(voices_now())
 
     async def drop_early() -> None:
         """A job ending here (or run again) leaves nothing running behind it."""
         cast_genders.cancel()
+        cast_names.cancel()
         for t in (calib, early_voices):
             if t is not None:
                 t.cancel()
@@ -730,6 +755,7 @@ async def run_job(
         raise
     sheet = edits_ops.apply_cast(sheet, edits)  # the user's corrections win
     cast_genders.set_result({c.id: c.gender for c in sheet.cast.speakers})
+    cast_names.set_result({c.id: c.name or c.role or "" for c in sheet.cast.speakers})
     finer = None if speaker_stats.get("applied") else _finer_diarization(cx, sheet, spec)
     if finer is not None:  # one voice holds several people: cluster again, finer (once)
         await drop_early()
@@ -1100,7 +1126,12 @@ async def run_job(
     # reading when the references were final by then (M19), else here, beside the translation.
     self_refs = SelfRefs({}, [])
     if not early:
-        self_task = launch_self_refs(refs, line_refs, {c.id: c.gender for c in sheet.cast.speakers})
+        self_task = launch_self_refs(
+            refs,
+            line_refs,
+            {c.id: c.gender for c in sheet.cast.speakers},
+            {c.id: c.name or c.role or "" for c in sheet.cast.speakers},
+        )
 
     async def self_refs_ready() -> None:
         nonlocal self_refs, self_task

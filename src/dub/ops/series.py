@@ -22,6 +22,7 @@ when an episode is forgotten.
 
 from __future__ import annotations
 
+import difflib
 import json
 import os
 import re
@@ -117,6 +118,69 @@ def match(
             continue
         out[s] = (aid, round(sim, 3))
         used.add(aid)
+    return out
+
+
+def candidates(
+    centroids: dict[str, list[float]], actors: list[Actor], min_sim: float
+) -> dict[str, list[tuple[str, float]]]:
+    """Speaker -> the actors whose voice is within `min_sim`, closest first."""
+    out: dict[str, list[tuple[str, float]]] = {}
+    for s, c in centroids.items():
+        if not c:
+            continue
+        sims = [(a.id, round(cosine(c, a.centroid), 3)) for a in actors if a.centroid]
+        out[s] = sorted((x for x in sims if x[1] >= min_sim), key=lambda x: -x[1])
+    return out
+
+
+# words of a role that say nothing about who it is ("mẹ của Lục Trầm" = "mẹ Lục Thần")
+_FILLER = {"cua", "la", "co", "the", "nguoi"}
+
+
+def _name_words(name: str) -> list[str]:
+    s = re.sub(r"\(.*?\)|\?", " ", name.replace("đ", "d").replace("Đ", "D"))
+    s = "".join(ch for ch in unicodedata.normalize("NFKD", s) if not unicodedata.combining(ch))
+    return [w for w in re.findall(r"[a-z0-9]+", s.lower()) if w not in _FILLER]
+
+
+def name_likeness(a: str, b: str) -> float:
+    """How alike two names of a character are, 0-1, across the episodes' spellings: the
+    same words, one inside the other ("Thư Nhiên" / "Lâm Thư Nhiên"), or close letters
+    ("Lục Thần" / "Lục Trầm", the script reading's transliterations)."""
+    wa, wb = _name_words(a), _name_words(b)
+    if not wa or not wb:
+        return 0.0
+    if set(wa) <= set(wb) or set(wb) <= set(wa):
+        return 1.0
+    return difflib.SequenceMatcher(None, " ".join(wa), " ".join(wb)).ratio()
+
+
+NAME_MIN = 0.75  # "Lục Thần" / "Lục Trầm" 0.75; "mẹ Lục Thần" / "mẹ của Lục Trầm" 0.82
+NAME_MARGIN = 0.15  # over the next actor's name: "Hứa Niệm" / "Thư Nhiên" is 0.71
+
+
+def by_name(
+    close: dict[str, list[tuple[str, float]]],
+    names: dict[str, str],
+    actors: list[Actor],
+    taken: set[str],
+) -> dict[str, tuple[str, float]]:
+    """The speakers whose voice was near several actors, told apart by the cast sheet's name:
+    the actor among those whose name is alike (NAME_MIN) and clearly more alike than the
+    next one's (NAME_MARGIN); none when the names do not tell."""
+    who = {a.id: a.name for a in actors}
+    out: dict[str, tuple[str, float]] = {}
+    for s, cands in close.items():
+        scored = sorted(((name_likeness(names.get(s, ""), who.get(aid, "")), aid, sim)
+                         for aid, sim in cands if aid not in taken), reverse=True)  # fmt: skip
+        if not scored or scored[0][0] < NAME_MIN:
+            continue
+        if len(scored) > 1 and scored[0][0] - scored[1][0] < NAME_MARGIN:
+            continue
+        _, aid, sim = scored[0]
+        out[s] = (aid, sim)
+        taken.add(aid)
     return out
 
 

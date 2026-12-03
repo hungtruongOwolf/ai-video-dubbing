@@ -134,3 +134,63 @@ def test_the_second_episode_reuses_the_first_ones_actors(tmp_path, monkeypatch, 
     stored = set(series.keys(kept))
     lines = {k for u, k in asked if not u.startswith(("self-ref", "calibration"))}
     assert lines and lines <= stored
+
+
+def test_names_tell_apart_the_actors_whose_voices_are_too_alike():
+    # The drama cut in two (2026-12-03): episode 2's speakers against episode 1's actors
+    from dub.ops.series import by_name, candidates, name_likeness
+
+    assert name_likeness("Lâm Thư Nhiên (?)", "Thư Nhiên") == 1.0
+    assert name_likeness("mẹ của Lục Trầm", "mẹ Lục Thần") >= 0.75
+    assert name_likeness("Hứa Niệm", "Thư Nhiên") < 0.75
+    actors = [Actor(id="A2", centroid=[1.0, 0.0], name="Thư Nhiên"),
+              Actor(id="A4", centroid=[0.0, 1.0], name="mẹ Lục Thần"),
+              Actor(id="A5", centroid=[0.99, 0.14], name="Hứa Niệm")]  # fmt: skip
+    close = candidates({"S4": [0.995, 0.1], "S3": [0.6, 0.8], "S9": [-1.0, 0.0]}, actors, 0.8)
+    assert [a for a, _ in close["S4"]] == ["A5", "A2"] and close["S9"] == []
+    names = {"S4": "Hứa Niệm", "S3": "mẹ của Lục Trầm", "S9": "người nhà"}
+    got = by_name(close, names, actors, taken=set())
+    assert {s: a for s, (a, _) in got.items()} == {"S4": "A5", "S3": "A4"}
+    # an actor already given to a speaker is not given twice; a name that fits nobody: none
+    assert by_name(close, names, actors, taken={"A5", "A4"}) == {}
+    assert by_name({"S4": close["S4"]}, {"S4": "người lạ"}, actors, taken=set()) == {}
+
+
+def test_near_voices_wait_for_the_cast_sheet_names(tmp_path, monkeypatch, demo_files):
+    """With no voice clear enough (series_margin 1), episode 2's speakers are matched by the
+    names of the cast sheet, which the same video reads the same way."""
+    from dub.cli import main
+    from dub.ops import self_ref
+    from dub.providers import fake
+    from tests.conftest import copy_demo
+
+    real_check = self_ref.check
+    monkeypatch.setattr(self_ref, "check", lambda *a: [w for w in real_check(*a)
+                                                       if not w.startswith("closer")])  # fmt: skip
+    real_context = fake.FakeMT.op_mt_context
+
+    def named(self, req, ctx):  # the fake script reading names nobody: give names
+        sheet = real_context(self, req, ctx)
+        cast = {"S1": "Lục Thần", "S2": "Hứa Niệm"}
+        for c in sheet.cast.speakers:
+            c.name = cast.get(c.id, f"người {c.id}")
+        return sheet
+
+    monkeypatch.setattr(fake.FakeMT, "op_mt_context", named)
+    ws = tmp_path / "ws"
+
+    def episode(name: str, *extra: str) -> dict:
+        video = copy_demo(demo_files, tmp_path / name)
+        args = ["run", str(video), "--to", "vi", "--fake", "--workspace", str(ws),
+                "--speakers", "2", "--use", "tts.synthesize=fake_tts_exact",
+                "--param", "dub.voice.self_ref=true", "--param", "dub.voice.series_margin=1.0",
+                "--series", "Demo Series", *extra]  # fmt: skip
+        assert main(args) == 0
+        jobs = sorted((ws / "jobs").iterdir(), key=lambda p: p.stat().st_mtime)
+        return json.loads((jobs[-1] / "metrics.json").read_text(encoding="utf-8"))
+
+    m1 = episode("ep1")
+    kept = series.load(ws / "series" / "demo-series.json")
+    assert m1["series"]["new"] and all(a.name for a in kept)
+    m2 = episode("ep2", "--fresh")
+    assert len(m2["series"]["matched"]) == len(kept) and m2["series"]["new"] == []
