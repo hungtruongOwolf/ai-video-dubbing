@@ -483,3 +483,35 @@ With the two matched speakers: 17 of 42 clips voiced from the stored references,
 differ). The likeness is measured against this episode's recording of the actor, which the
 references from episode 1 do not copy: whether that is heard, and whether one voice across
 episodes is worth it, is for the ears (kit nghe-bo-phim: the 14 lines that differ).
+
+## The Vietnamese back-check on ChunkFormer-CTC (7a82463)
+
+`experiments/backcheck_ctc.py`, the eval's 191 takes, batches of 16: ChunkFormer-CTC-large-vie
+10.0 ms a take, PhoWhisper-large 112.4 ms; CER mean 0.054 against 0.027; 17 takes over cer_max
+against 7, and the 10 extra were all failed by ChunkFormer alone (names and numbers: "feet",
+"Miraflores", "hai lăm" heard "hai mươi lăm"; an extra syllable at an edge: "**chứ** cô không
+ngại à", "**giúp** cô trả tiền": kit nghe-du-chu asks the owner whether those are there). So
+ChunkFormer hears every take and PhoWhisper hears again what it fails (`asr.confirm`).
+
+The fresh 38-minute drama, the same pod (an L4: the stock of the volume's data center that
+day), the same code but the back-check's route:
+
+| step | PhoWhisper alone | ChunkFormer + confirm |
+|---|---:|---:|
+| separation, speakers, script | 459 s | 464 s |
+| translating (the GPU builds the self-references meanwhile) | 190 s | 121 s |
+| voicing | 651 s | 367 s |
+| **job** | **1334 s** | **985 s** (-26%) |
+| ASR lane busy | 955 s | 605 s |
+| back-checks / confirmations | 1371 / 172 | 1380 / 202 |
+| QA passed, cut-offs, sim_ratio p50 | 0.986, 4, 0.844 | 0.988, 9, 0.838 |
+
+(the PhoWhisper arm also confirmed its own 172 failures with PhoWhisper: ~20 s it would not
+spend in production.) The cut-offs move between runs anyway (9 in the RTX PRO 4500 run of
+623 s with PhoWhisper alone).
+
+The eval (L4, CTC): QA failures the same in 7 cases and 3 -> 0 in zh-short-drama; cut-offs,
+overflows, end rises the same or better; cer_p95 up in zh-interview (0.077 -> 0.109) and
+es-spontaneous (0.074 -> 0.127), under cer_max: the takes a fast reader passes keep its CER,
+which runs higher (no language model). The measure changed reader, not the audio: the eval's
+baseline is this run from now on (the earlier one kept as baseline_fi_pho.json).
