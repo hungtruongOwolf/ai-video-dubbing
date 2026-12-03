@@ -352,6 +352,9 @@ class VoiceCfg(Cfg):
     # Voice a clip's candidates in rounds of this many sentences per group (the neutral ones,
     # each emotion's), stopping a group once self_ref_keep of it pass; 0 = all at once
     self_ref_rounds: int = 0
+    # M19: a candidate's checks cheapest first (speaker embedding, back-check, language),
+    # none after its first failure; the references kept are the same
+    self_ref_cascade: bool = True
     # A delivery clip whose line has a clear emotion (emotion2vec, not neutral, >= 0.5) says
     # the langpack's self_ref_emotion sentences of that emotion; the neutral ones flattened it
     # (M16: owner's blind rating of emotion 3.73 -> 4.75 on 14 lines)
@@ -371,6 +374,9 @@ class VoiceCfg(Cfg):
 class SpeakersCfg(Cfg):
     # Readings of the script by the LLM (text.speakers), voted line by line (ops/speakers.py).
     votes: int = 3
+    # M19: a script longer than one window of text.speakers is read cast first, then every
+    # window at once (SpeakersReq.cast_first)
+    parallel_windows: bool = False
 
 
 class DubConfig(Cfg):

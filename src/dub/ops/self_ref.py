@@ -41,7 +41,7 @@ class Candidate:
     audio_key: str  # trimmed take
     dur_ms: int
     p_lang: float | None = None  # probability of the target language (None: not measured)
-    cer: float = 0.0
+    cer: float | None = 0.0  # None: not measured (an earlier check failed it, M19)
     closest: str | None = None  # speaker whose centroid is closest (None: one speaker)
     margin: float | None = None  # similarity to its own speaker minus the next closest
     sim: float | None = None  # similarity to its own speaker's centroid
@@ -64,7 +64,7 @@ def check(
     why = []
     if c.p_lang is not None and c.p_lang < lid_min:
         why.append(f"p({lang}) {c.p_lang:.2f}")
-    if c.cer > cer_max:
+    if c.cer is not None and c.cer > cer_max:
         why.append(f"CER {c.cer:.2f}")
     if c.closest is not None and c.closest != speaker:
         why.append(f"closer to {c.closest}")

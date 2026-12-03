@@ -196,6 +196,10 @@ class SpeakersReq(Model):
     lines: list[SpeakerLine]
     voices: list[SpeakerVoice] = Field(default_factory=list)  # gender of each diarizer voice
     sample: int = 0  # which reading (several are voted on): a distinct call per reading
+    # M19: the hash of the cast prompt when the script is longer than one window: the cast of
+    # the whole script is read first, then every window at the same time from it. None (left
+    # out of the call key): the windows one after the other, as before.
+    cast_first: str | None = None
 
 
 class Character(Model):

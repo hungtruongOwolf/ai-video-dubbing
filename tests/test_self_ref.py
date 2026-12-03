@@ -167,7 +167,9 @@ def test_a_clip_can_hold_references_in_several_emotions():
     assert pick_emotion(cands, 2, "angry") == []
 
 
-def _self_refs_run(cfg, tmp_path, monkeypatch, rounds: int, fails: set[str], name: str):
+def _self_refs_run(
+    cfg, tmp_path, monkeypatch, rounds: int, fails: set[str], name: str, cascade: bool = True
+):
     """dub.core.pipeline._self_refs on the fake engines: S1's reference clip and a delivery
     clip of S1 heard angry; the candidates whose sentence is in `fails` fail their checks.
     Returns the result, the (clip, unit id) pairs the TTS voiced, the calls and the log."""
@@ -193,7 +195,8 @@ def _self_refs_run(cfg, tmp_path, monkeypatch, rounds: int, fails: set[str], nam
 
     monkeypatch.setattr(FakeTTS, "op_tts_synthesize", synth)
     monkeypatch.setattr(self_ref, "check", lambda c, *a: ["CER 0.50"] if c.text in fails else [])
-    c = with_settings(cfg, {"voice.self_ref_rounds": rounds, "voice.self_ref_keep": 2})
+    c = with_settings(cfg, {"voice.self_ref_rounds": rounds, "voice.self_ref_keep": 2,
+                            "voice.self_ref_cascade": cascade})  # fmt: skip
     ws = Workspace.open(tmp_path / name)
     clips = []
     for i, uid in enumerate((None, "u7")):
@@ -271,3 +274,28 @@ def test_self_ref_rounds_that_voice_every_sentence_give_what_one_round_gives(
     assert len(voiced) == 24
     assert rounds.rows == one.rows and rounds.by_key == one.by_key
     assert rounds.by_emotion == one.by_emotion
+
+
+def test_the_cascade_skips_the_checks_after_a_failure_and_keeps_the_same_references(
+    cfg, tmp_path, monkeypatch
+):
+    lp = cfg.langpack("vi")
+    angry = lp.self_ref_emotion["angry"]
+    fails = set(lp.self_ref[2:6]) | set(angry[:5])  # 4 neutral and 5 angry sentences fail
+    full, voiced_full, ops_full, _ = _self_refs_run(
+        cfg, tmp_path, monkeypatch, 0, fails, "full", cascade=False
+    )
+    fast, voiced_fast, ops_fast, _ = _self_refs_run(cfg, tmp_path, monkeypatch, 0, fails, "fast")
+    # the same takes voiced, the same references kept and joined
+    assert sorted(voiced_fast) == sorted(voiced_full)
+    assert [r["kept"] for r in fast.rows] == [r["kept"] for r in full.rows]
+    assert fast.by_key == full.by_key and fast.by_emotion == full.by_emotion
+    # a failing candidate is not back-checked (the reference clip says the 8 neutral
+    # sentences, the delivery clip the 8 neutral and 8 angry ones: 4 + 4 + 5 of them fail)
+    assert ops_full.count("asr.backcheck") == 24
+    assert ops_fast.count("asr.backcheck") == 24 - 13
+    assert ops_fast.count("audio.embed") == ops_full.count("audio.embed")
+    # what was not measured stays unmeasured in the report, never a pass
+    cands = [c for r in fast.rows for c in r["candidates"]]
+    assert sum(c["cer"] is None for c in cands) == 13
+    assert all(c["failed"] for c in cands if c["cer"] is None)

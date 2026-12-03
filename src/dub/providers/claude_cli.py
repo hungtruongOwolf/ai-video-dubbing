@@ -674,7 +674,7 @@ class ClaudeCLI:
         sure = [False] * n
         known: list[Character] = []
         wins = boundary_windows(n, int(p.get("window_lines", 300)), int(p.get("context_lines", 15)))
-        if p.get("parallel_windows_speakers") and wins:
+        if (p.get("parallel_windows_speakers") or req.cast_first) and len(wins) > 1:
             known = self.speakers_at_once(system, req, wins, ctx, who, sure)
         else:
             for lo, a, b, hi in wins:

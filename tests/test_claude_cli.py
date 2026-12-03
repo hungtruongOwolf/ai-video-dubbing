@@ -393,10 +393,16 @@ def test_speakers_param_off_makes_the_same_calls(cfg, ctx, monkeypatch):
     assert "- P1: the employer (female, person)" in runs[0][1][1]  # the second saw the first
 
 
-def test_speakers_parallel_windows_start_from_the_cast(cfg, ctx, monkeypatch):
-    """With the param on: one call for the cast of the whole script, then every window at the
-    same time (the barrier times out if they run one after the other), each given the cast."""
+@pytest.mark.parametrize("by", ["param", "request"])
+def test_speakers_parallel_windows_start_from_the_cast(cfg, ctx, monkeypatch, by):
+    """With the param on, or the request carrying the cast prompt's hash (dub.yaml
+    speakers.parallel_windows): one call for the cast of the whole script, then every window
+    at the same time (the barrier times out if they run one after the other), each given the
+    cast."""
     req = _speakers_req(9)  # windows 0-2, 3-5, 6-8
+    params = {"parallel_windows_speakers": True}
+    if by == "request":
+        req, params = req.model_copy(update={"cast_first": "hash"}), {}
     cast = {"characters": [_char("P1", "the employer", "female"),
                            _char("P2", "the wet nurse", "female")]}  # fmt: skip
     barrier = threading.Barrier(3, timeout=10)
@@ -416,7 +422,7 @@ def test_speakers_parallel_windows_start_from_the_cast(cfg, ctx, monkeypatch):
 
     monkeypatch.setattr(ClaudeCLI, "runner", staticmethod(runner))
     res = ClaudeCLI(cfg.providers["claude_cli"]).run(
-        "text.speakers", req, _speakers_ctx(ctx, parallel_windows_speakers=True)
+        "text.speakers", req, _speakers_ctx(ctx, **params)
     )
     assert len(seen) == 4
     cast_cmd, cast_stdin = seen[0]
@@ -506,3 +512,19 @@ def test_name_new_characters_keeps_different_people_apart():
     # guard of unknown gender joins the first guard
     assert got[2] == ["P1", "P7", "P3"]
     assert [c.id for c in outs[2].characters] == ["P1", "P7", "P3"]
+
+
+def test_a_script_of_one_window_keeps_its_call_key():
+    """cast_first is only set past one window; unset, it is left out of the call key, so the
+    readings of short videos stay cached (M19)."""
+    from dub.core.keys import call_key
+
+    req = _speakers_req(5)
+    kw = dict(op="text.speakers", provider="claude_cli", impl_version="3", weights_rev=None,
+              params={}, seed=0)  # fmt: skip
+    assert call_key(**kw, request=req) == call_key(
+        **kw, request=req.model_copy(update={"cast_first": None})
+    )
+    assert call_key(**kw, request=req) != call_key(
+        **kw, request=req.model_copy(update={"cast_first": "hash"})
+    )

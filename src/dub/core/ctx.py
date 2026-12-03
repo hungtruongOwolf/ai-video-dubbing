@@ -171,6 +171,10 @@ class Ctx:
         self._prompt_cache: dict[str, str] = {}
 
     # ------------------------------------------------------------ helpers
+    def prompt_hash(self, name: str) -> str:
+        """The hash of a prompt file (what a request carries when it names a prompt)."""
+        return self._prompt_hash(name)
+
     def _prompt_hash(self, name: str) -> str:
         if name not in self._prompt_cache:
             text = (self.cfg.prompts_dir / name).read_text(encoding="utf-8")

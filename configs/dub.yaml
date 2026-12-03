@@ -109,6 +109,12 @@ voice:
   # (references) and 52.3% (delivery clips) of candidates passing. To be measured: TTS calls
   # saved against the references it keeps (fewer candidates to choose the closest from).
   self_ref_rounds: 0
+  # M19: a candidate's checks go cheapest first (speaker embedding, back-check, language) and
+  # stop at its first failure. On the drama 36% of 1056 candidates failed on the speaker
+  # and 79 more on the words: 379 back-checks and 458 language passes saved, the same
+  # references kept (only candidates passing everything are). false: every check of every
+  # candidate, at the same time.
+  self_ref_cascade: true
   # M16: a delivery clip whose line has a clear emotion (emotion2vec, not neutral, >= 0.5)
   # says sentences of that emotion (langpack self_ref_emotion) instead of the neutral ones.
   # The neutral ones flattened it; on the drama's 69 lines voiced from such clips the dub's
@@ -136,6 +142,11 @@ voice:
 # goes to the character most readings give it; lines the readings disagree on are flagged.
 speakers:
   votes: 3
+  # M19: a script longer than one window (claude_cli window_lines) is read cast first, then
+  # every window at once. 38-minute drama, 791 lines, 3 readings: 176 s -> 81 s; the voted
+  # attribution against the one-after-the-other one B-cubed 0.975, what one reading moves
+  # from the next (0.975 one after the other, 0.971 at once). Short videos keep their keys.
+  parallel_windows: true
 
 translate:
   window_units: 12             # units per LLM call

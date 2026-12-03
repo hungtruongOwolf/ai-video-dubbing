@@ -2444,12 +2444,15 @@ async def _attribute_speakers(
     lines = speaker_ops.lines(words, diar.turns, cues, joiner)
     if len(lines) < 2:
         return diar, {}
+    cast_first = _cast_first(cx, len(lines))
 
     async def reading(k: int) -> Attribution | None:
         try:
             return await cx.call(
-                "text.speakers", SpeakersReq(lang=src_lang, lines=lines, voices=voices, sample=k)
-            )
+                "text.speakers",
+                SpeakersReq(lang=src_lang, lines=lines, voices=voices, sample=k,
+                            cast_first=cast_first),
+            )  # fmt: skip
         except (RoutingError, ProviderError) as e:
             log(f"      who says each line: reading {k + 1} failed ({str(e)[:200]})")
             return None
@@ -2479,6 +2482,27 @@ async def _attribute_speakers(
         f"{len(got)} readings agree on {agreement:.0%} of the lines")  # fmt: skip
     speakers = sorted({t.speaker for t in turns}, key=lambda s: int(s[1:]))
     return Diarization(turns=turns, speakers=speakers), {**stats, "applied": True}
+
+
+CAST_PROMPT = "text.speakers+parallel_windows_speakers"  # the cast-first prompt (claude_cli)
+
+
+def _cast_first(cx: Ctx, n_lines: int) -> str | None:
+    """The cast prompt's hash when `speakers.parallel_windows` is on and the script is longer
+    than one window of the speakers' engine (M19, the 38-minute drama's 791 lines: the windows
+    at once took 81 s instead of 176 s, and the attribution moved by what one reading moves
+    from the next, B-cubed 0.975); None otherwise, so a short video keeps its call keys."""
+    if not cx.cfg.dub.speakers.parallel_windows:
+        return None
+    try:
+        m = cx.cfg.providers[cx.router.route("text.speakers", dict(cx.facts)).chain[0]]
+    except Exception:  # noqa: BLE001 - no engine: the call itself reports it
+        return None
+    prompt = m.prompt_files.get(CAST_PROMPT)
+    window = int(cx.params_for(m, "text.speakers").get("window_lines", 0) or 0)
+    if not prompt or not window or n_lines <= window:
+        return None
+    return cx.prompt_hash(prompt)
 
 
 def _finer_diarization(cx: Ctx, sheet: ContextSheet, spec: JobSpec) -> float | None:
@@ -2928,21 +2952,49 @@ async def _self_refs(
                 subject=subject,
             )
 
-        chk, v, li = await asyncio.gather(heard(), vec(), lang_id())
-        words = qa_ops.plausible(chk.words, c16.dur_ms, text, lp.speech_unit, lp.joiner)
-        c = selfref_ops.Candidate(
-            text=text, audio_key=tr.audio_key, dur_ms=tr.dur_ms,
-            cer=round(min(1.0, cer(text, join_words(words, lp.joiner), tgt)), 3),
-        )  # fmt: skip
-        if li is not None and li.lang_probs:
-            c.p_lang = round(li.lang_probs.get(tgt, 0.0), 4)
-        if v is not None:
-            sims = {s: qa_ops.cosine(v, cv) for s, cv in cents.items()}
-            c.sim = round(sims.get(ref.speaker, 0.0), 4)
-            others = [x for s, x in sims.items() if s != ref.speaker]
-            if others and ref.speaker in sims:
-                c.closest = max(sims, key=sims.get)
-                c.margin = round(sims[ref.speaker] - max(others), 4)
+        c = selfref_ops.Candidate(text=text, audio_key=tr.audio_key, dur_ms=tr.dur_ms, cer=None)
+
+        def speaker_of(v: list[float] | None) -> None:
+            if v is not None:
+                sims = {s: qa_ops.cosine(v, cv) for s, cv in cents.items()}
+                c.sim = round(sims.get(ref.speaker, 0.0), 4)
+                others = [x for s, x in sims.items() if s != ref.speaker]
+                if others and ref.speaker in sims:
+                    c.closest = max(sims, key=sims.get)
+                    c.margin = round(sims[ref.speaker] - max(others), 4)
+
+        def words_of(chk: WordTimeline) -> None:
+            words = qa_ops.plausible(chk.words, c16.dur_ms, text, lp.speech_unit, lp.joiner)
+            c.cer = round(min(1.0, cer(text, join_words(words, lp.joiner), tgt)), 3)
+
+        def lang_of(li: WordTimeline | None) -> None:
+            if li is not None and li.lang_probs:
+                c.p_lang = round(li.lang_probs.get(tgt, 0.0), 4)
+
+        def failed_so_far() -> bool:
+            # the checks of selfref_ops.check on what is measured so far (the gender comes
+            # later, for the whole round): a candidate failing one is never kept
+            return bool(selfref_ops.check(c, ref.speaker, "unknown", tgt, vc.self_ref_lid_min,
+                                          vc.self_ref_cer_max, vc.self_ref_margin_min))  # fmt: skip
+
+        if vc.self_ref_cascade:
+            # M19: cheapest check first, and none after the first failure: the speaker
+            # embedding (milliseconds), the back-check (an ASR decode), the language (a Whisper
+            # encoder pass). On the drama 36% of the 1056 candidates failed on the speaker and
+            # 79 more on the words: their back-checks and language passes were wasted GPU time.
+            # Kept references are the same: only candidates passing every check are kept, and
+            # those (and the ones failing on the language alone, `pick_relaxed`) are measured
+            # in full.
+            speaker_of(await vec())
+            if not failed_so_far():
+                words_of(await heard())
+                if not failed_so_far():
+                    lang_of(await lang_id())
+        else:
+            chk, v, li = await asyncio.gather(heard(), vec(), lang_id())
+            words_of(chk)
+            lang_of(li)
+            speaker_of(v)
         c16s[(j, k)] = c16
         return c
 

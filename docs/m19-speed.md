@@ -81,5 +81,41 @@ Runs A and B (RTX 5090, $1.39/h; the PRO 4500 was out of stock), and `dub eval` 
 | 16 against 32 OmniVoice steps (eval, same translations) | cut-offs 7 / 7, QA failed 16 / 18, likeness higher at 16 on 5 of 8 cases | yes (16) |
 | Speaker turns decoded in batches (eval zh cases, same code otherwise) | zh-short-drama overflow 5 -> 12, onset p95 90 -> 200 ms, zh-drama likeness 0.799 -> 0.707 | no (one after another) |
 | The back-check's CER with numbers spelled out (num2words) | the eval's "regressions" on ja-conversation (CER p95 0.274) and vi-documentary (0.371) were lines heard right: "năm 2022" read as "hai nghìn không hai mươi hai", the English ASR writing "31,789,000" for "Thirty-one million..." (0.53 -> 0.05). The next eval still failed two vi-documentary lines at CER 0.21: Whisper had written "1 ,371" and "31 ,789 ,000" (a space before each separator) and num2words says "three hundred and seventy-one" where the text says "three hundred seventy-one"; both are now read either way (CER 0.21 -> under 0.05) | yes |
-| Speaker windows in parallel from a cast read first | built, off (`--param claude_cli.parallel_windows_speakers=true`); attribution quality to measure against the drama's hand labels | not yet |
-| Two GPUs (TTS alone on GPU 0) | built (`gpu_count`, `DUB_GPU_COUNT`) | not yet measured |
+| Speaker windows in parallel from a cast read first | on the hand-labelled zh short drama (first 120 s: 84 labelled cues, 3 people) with windows of 20 lines, so that there are several: one 300-line window B-cubed F1 0.988 (turn changes 1.000); 20-line windows one after the other 0.988 (1.000); at the same time 0.966 (0.966). The op took 135.6 s of LLM time one after the other, 56.5 s at the same time (3 readings each). On the 38-minute drama (791 lines, 3 windows of 300, after the fresh run below): the readings took 81 s instead of 176 s; the voted attribution against the one-after-the-other one B-cubed 0.975, which is what one reading moves from the next (0.975 one after the other, 0.971 at once; the readings agree on every line for 98.0% / 97.7% of the lines) | yes, for scripts of more than one window (`speakers.parallel_windows`; the request carries the cast prompt's hash, so short videos keep their cache) |
+| OmniVoice KV cache back on (eval zh-drama, against off) | cut-offs 1 against 3, likeness p50 0.742 against 0.795: within what the takes alone move (zh-drama likeness 0.707-0.811 and cut-offs 0-3 over seven runs). One cut-off line is in every arm: "Lát mẹ đưa đến cho", a translation that stops on "cho" | off (as measured above) |
+| A candidate self-reference's checks cheapest first, none after its first failure (`voice.self_ref_cascade`) | on the drama (run A) 379 of 1056 candidates failed on the speaker embedding and 79 more on the words: 379 back-checks and 458 language passes of the GPU saved; the references kept are the same by construction (only candidates passing every check are kept, and those are measured in full; test_self_ref) | yes |
+| `claude -p` calls in flight 8 -> 16 (`limits.max_concurrency`) | on the pod, 16 translations of 10 drama lines per arm, twice: 79-98 calls/min at 8, 149-159 at 16, latency p50 4.7-5.0 s and 5.1-5.3 s, no errors (the subscription did not throttle) | yes |
+| Two GPUs (TTS alone on GPU 0) | built (`gpu_count`, `DUB_GPU_COUNT`); a pod of two costs twice as much an hour, so it pays only if the job runs twice as fast, and about half of it waits on the LLM (the GPU 28% busy while the speakers are read). At best the ~600 s of GPU work would shrink: ~20-25% less time for ~50% more per video. The owner: multi-GPU raises the cost; stopped after 6 minutes | no (`gpu_count: 1`); optimisations that remove work instead, which cut the time and the cost |
+
+### The regression gate after M19
+
+`dub eval` against the M18c baseline (2026-12-02 14:28), after the number fixes: qa_failed
+over the eight cases 13 -> 7, cut-offs 5 -> 6, overflow 8 -> 11, lines over 1.1x 7 -> 5. It
+still "failed" on six measures, each within what one run moves from the next on the same code
+(zh-short-drama overflow 5 and 7, zh-interview likeness 0.827 and 0.797 on two runs a few
+minutes apart; es-spontaneous's 3 failures are one speaker's likeness at 0.39-0.46). The
+cut-offs of zh-drama are the exception: 1-3 in every run since (16 or 32 steps, KV cache on
+or off), 0 at the baseline. The SaT repair is not the cause: the cases' boundaries come from
+the cache, computed before SaT broke. The baseline is now this M19 run (2026-12-03 05:27;
+the M18c one is kept as `baseline_m18c.json`).
+
+## Fresh runs of the drama (every step computed again)
+
+`dub bench speed "video dài.mp4" --remote --profile final --fresh`, RTX PRO 4500 Blackwell.
+
+| Step | 2026-12-02, 1 GPU | 2026-12-03 code 889546f, 1 GPU |
+|---|---:|---:|
+| separate ∥ transcribe | 126 s | 99 s |
+| who speaks when (3 LLM readings) | 281 s | 315 s |
+| summary, glossary, cast | 42 s | 42 s |
+| translate (LLM, 8 in flight) | 150 s | 292 s |
+| voice and fit | 537 s | 342 s |
+| mix | 37 s | 33 s |
+| **job** | **1178 s** | **1128 s** |
+
+Translation took twice as long on 12-03 (74 calls in 262 s: the LLM was slower), and the GPU
+used that time for the self-references (94% busy while translating), so the voicing step
+shrank by as much. The GPU work after the separation is about 600 s either way: with one GPU,
+that is the floor once the LLM steps are fast. Lanes on 12-03: ASR 770 s busy (back-checks
+2042, transcriptions 1743 of which ~1000 language passes of self-reference candidates), TTS
+583 s, LLM 662 s.

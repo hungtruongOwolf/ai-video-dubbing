@@ -13,10 +13,10 @@ params:
   reads_pauses: true           # text.boundaries: the request carries the pause after each word
   window_words: 400            # text.boundaries: words decided per call (plus 40 of context)
   window_lines: 300            # text.speakers: lines decided per call (plus 15 of context)
-  # parallel_windows_speakers: false   # to be measured. text.speakers: the cast of the whole
-  #   script in one call, then every window at the same time from it (not one after the
-  #   other). Written as a comment: every param is in the call key of every op, so the line
-  #   itself would re-run each cached translation. On: --param claude_cli.parallel_windows_speakers=true
+  # parallel_windows_speakers: the cast of the whole script in one call, then every window at
+  #   the same time from it. On by dub.yaml speakers.parallel_windows (the request carries the
+  #   cast prompt's hash, for scripts of more than one window); the param stays for A/Bs.
+  #   Written as a comment: every param is in the call key of every op.
 # Who says each line, read by a stronger model. On the zh drama (3 readings, voted; hand
 # labels of 177 subtitle cues): speaker changes that change voice F1 sonnet 0.84, opus 0.88,
 # fable 0.90; B-cubed F1 0.756 / 0.776 / 0.775; the readings agree on 71% / 93% of the lines.
@@ -34,7 +34,9 @@ prompt_files:                  # prompt text is hashed into the cache key
   text.boundaries: text_boundaries.v1.md
   text.speakers: text_speakers.v1.md
   text.speakers+parallel_windows_speakers: text_speakers_cast.v1.md  # the cast, read first
-limits: {max_concurrency: 8}   # M5: rewrites of a 60-min final queue behind translation
+limits: {max_concurrency: 16}  # M5: rewrites of a 60-min final queue behind translation.
+# M19: 8 -> 16 calls in flight: on the pod, 10-line translations of the drama gave 79-98
+# calls/min at 8 and 149-159 at 16, the same latency (p50 4.7-5.3 s), no errors
 on_error:
   usage_limit: pause_then_retry
   retry_wait_s: [60, 300]      # then give up; finished windows stay cached, rerun later
