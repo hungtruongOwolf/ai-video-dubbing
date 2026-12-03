@@ -21,6 +21,7 @@ vocals: ASR word times are often 100-300 ms off, and the dub is placed on these 
 from __future__ import annotations
 
 import bisect
+import itertools
 import math
 
 from dub.contracts.v1 import (
@@ -117,6 +118,33 @@ def rule_probs(words: list[str]) -> list[float]:
     return out
 
 
+class TurnIndex:
+    """Turns sorted by start, with the running maximum of their ends: the turn overlapping a
+    span the most in O(log n + overlapping turns) instead of a scan of every turn. The same
+    answer as the scan: the largest positive overlap, the first turn in the given order on a
+    tie. M19: every word of a 38-minute drama scanned its ~800 turns, twice, on the job's
+    event loop (~2 s each time)."""
+
+    def __init__(self, turns: list[Turn]):
+        self.turns = turns
+        self.order = sorted(range(len(turns)), key=lambda i: turns[i].start_ms)
+        self.starts = [turns[i].start_ms for i in self.order]
+        self.max_end = list(itertools.accumulate((turns[i].end_ms for i in self.order), max))
+
+    def best(self, t0: int, t1: int) -> tuple[Turn | None, int]:
+        """The turn overlapping [t0, t1) the most (None when none does), and that overlap."""
+        best_i, best_ov = None, 0
+        i = bisect.bisect_left(self.starts, t1) - 1  # the last turn starting before t1
+        while i >= 0 and self.max_end[i] > t0:
+            k = self.order[i]
+            t = self.turns[k]
+            ov = min(t1, t.end_ms) - max(t0, t.start_ms)
+            if ov > best_ov or (ov == best_ov and best_i is not None and k < best_i):
+                best_i, best_ov = k, ov
+            i -= 1
+        return (self.turns[best_i] if best_i is not None else None), best_ov
+
+
 def assign_speakers(words: list[Word], turns: list[Turn], anchor: float = 0.3) -> list[Word]:
     """Give each word the speaker of the turn it overlaps most.
 
@@ -129,14 +157,11 @@ def assign_speakers(words: list[Word], turns: list[Turn], anchor: float = 0.3) -
     if not turns:
         return [w.model_copy(update={"speaker": w.speaker or "S1"}) for w in words]
     spk: list[str | None] = []
+    index = TurnIndex(turns)
     for w in words:
-        best, best_ov = None, 0
-        for t in turns:
-            ov = min(w.end_ms, t.end_ms) - max(w.start_ms, t.start_ms)
-            if ov > best_ov:
-                best, best_ov = t.speaker, ov
+        best, best_ov = index.best(w.start_ms, w.end_ms)
         dur = max(w.end_ms - w.start_ms, 1)
-        spk.append(best if best_ov >= anchor * dur else None)
+        spk.append(best.speaker if best is not None and best_ov >= anchor * dur else None)
     for i, w in enumerate(words):
         if spk[i] is not None:
             continue

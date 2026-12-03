@@ -38,6 +38,7 @@ from dub.contracts.v1 import (
     Word,
 )
 from dub.ops import hardsubs as hardsub_ops
+from dub.ops.segment import TurnIndex
 
 LINE_PAUSE_MS = 300  # a silence this long ends a phrase
 LINE_MAX_MS = 8000  # a longer phrase is cut at its longest inner pause
@@ -49,24 +50,25 @@ UNSURE_INFORMATIVE = 0.5  # above this share of guessed lines, 'guessed' says no
 _ENDS = set(".?!。？！…")
 
 
-def voice_under(t0: int, t1: int, turns: list[Turn]) -> str:
-    """The diarizer speaker overlapping [t0, t1) the most (the nearest turn if none)."""
-    best, ov = None, 0
-    for t in turns:
-        o = min(t1, t.end_ms) - max(t0, t.start_ms)
-        if o > ov:
-            best, ov = t.speaker, o
+def voice_under(t0: int, t1: int, turns: list[Turn], index: TurnIndex | None = None) -> str:
+    """The diarizer speaker overlapping [t0, t1) the most (the nearest turn if none).
+    `index`: the turns' TurnIndex, for many calls on the same turns."""
+    turn, _ov = (index or TurnIndex(turns)).best(t0, t1)
+    best = turn.speaker if turn is not None else None
     if best is None and turns:
         best = min(turns, key=lambda t: max(t.start_ms - t1, t0 - t.end_ms)).speaker
     return best or "S1"
 
 
-def _pieces(words: list[Word], turns: list[Turn], joiner: str) -> list[list[Word]]:
+def _pieces(
+    words: list[Word], turns: list[Turn], joiner: str, index: TurnIndex | None = None
+) -> list[list[Word]]:
     """The transcript cut at pauses, sentence ends and changes of diarizer voice."""
     out: list[list[Word]] = []
     prev_voice = None
+    index = index or TurnIndex(turns)
     for w in words:
-        voice = voice_under(w.start_ms, w.end_ms, turns)
+        voice = voice_under(w.start_ms, w.end_ms, turns, index)
         if (
             not out
             or w.start_ms - out[-1][-1].end_ms >= LINE_PAUSE_MS
@@ -113,12 +115,13 @@ def lines(
     (`hardsubs.align_words`), so a turn ends where its last word ends, not where the picture
     changed; a cue no word matched keeps its own times."""
     out: list[SpeakerLine] = []
+    index = TurnIndex(turns)
     cues = [c for c in cues or [] if c.conf >= min_cue_conf and c.text.strip()]
     if not cues:
-        for p in _pieces(words, turns, joiner):
+        for p in _pieces(words, turns, joiner, index):
             t0, t1 = p[0].start_ms, p[-1].end_ms
             out.append(SpeakerLine(start_ms=t0, end_ms=t1, text=_text(p, joiner),
-                                   voice=voice_under(t0, t1, turns)))  # fmt: skip
+                                   voice=voice_under(t0, t1, turns, index)))  # fmt: skip
         return out
     groups: list[list[int]] = []  # one line per run of identical consecutive cues
     for j, c in enumerate(cues):
@@ -141,19 +144,19 @@ def lines(
         else:
             t0, t1 = cues[js[0]].start_ms, cues[js[-1]].end_ms
         out.append(SpeakerLine(start_ms=t0, end_ms=t1, text=cues[js[0]].text,
-                               voice=voice_under(t0, t1, turns)))  # fmt: skip
+                               voice=voice_under(t0, t1, turns, index)))  # fmt: skip
     # speech no cue holds: runs of unaligned words, kept when they lie outside the cues' time
     run: list[Word] = []
     for w, o in [*zip(words, owner, strict=True), (None, 0)]:
         if w is not None and o is None:
             run.append(w)
             continue
-        for p in _pieces(run, turns, joiner) if run else []:
+        for p in _pieces(run, turns, joiner, index) if run else []:
             t0, t1 = p[0].start_ms, p[-1].end_ms
             covered = sum(_overlap(x, c) for x in p for c in cues)
             spoken = sum(max(1, x.end_ms - x.start_ms) for x in p)
             if 1 - min(1.0, covered / spoken) >= UNCAPTIONED_MIN:
-                voice = voice_under(t0, t1, turns)
+                voice = voice_under(t0, t1, turns, index)
                 out.append(SpeakerLine(start_ms=t0, end_ms=t1, text=_text(p, joiner), voice=voice,
                                        captioned=False))  # fmt: skip
         run = []
