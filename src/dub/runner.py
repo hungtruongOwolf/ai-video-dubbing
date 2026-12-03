@@ -117,22 +117,56 @@ HARDSUB_LANGS = {"auto", "zh", "yue", "cmn"}  # the OCR model reads Chinese (and
 HARDSUB_VERSION = 2  # 2: frames cut to the text before recognition
 
 
-def hardsubs_for(ws: Workspace, opts: RunOptions, audio_key: str, log) -> list[HardsubCue]:
-    """Burned-in subtitles of the video, read once and cached in the workspace."""
+def _hardsubs_cache(ws: Workspace, audio_key: str) -> Path:
+    return ws.root / "hardsubs" / f"{Path(audio_key).stem}.v{HARDSUB_VERSION}.json"
+
+
+def hardsubs_known(ws: Workspace, opts: RunOptions, audio_key: str) -> list[HardsubCue] | None:
+    """The cues when nothing has to be read now ([] when not wanted or OCR is not installed,
+    else the cached ones); None when the video's picture has to be read."""
     if not opts.hardsubs or opts.fake or opts.src.split("-")[0] not in HARDSUB_LANGS:
         return []
-    cache = ws.root / "hardsubs" / f"{Path(audio_key).stem}.v{HARDSUB_VERSION}.json"
+    cache = _hardsubs_cache(ws, audio_key)
     if cache.exists():
         return [HardsubCue.model_validate(c) for c in json.loads(cache.read_text("utf-8"))]
     from dub import hardsubs_ocr
 
-    if not hardsubs_ocr.available():
-        return []
-    cues = hardsubs_ocr.burned_subtitles(opts.video.resolve(), log=log)  # OCR runs in parallel
-    with _FILES_LOCK:
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps([c.model_dump() for c in cues], ensure_ascii=False), "utf-8")
-    return cues
+    return None if hardsubs_ocr.available() else []
+
+
+_OCR_LOCK = threading.Lock()
+_OCR_RUNS: dict[Path, Future] = {}
+
+
+def hardsubs_in_background(ws: Workspace, opts: RunOptions, audio_key: str, log) -> Future:
+    """The burned-in subtitles being read, once per video however many languages are dubbed
+    from it at once; cached in the workspace when read."""
+    from dub import hardsubs_ocr
+
+    cache = _hardsubs_cache(ws, audio_key)
+
+    def read() -> list[HardsubCue]:
+        cues = hardsubs_ocr.burned_subtitles(opts.video.resolve(), log=log)
+        with _FILES_LOCK:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            cache.write_text(json.dumps([c.model_dump() for c in cues], ensure_ascii=False),
+                             "utf-8")  # fmt: skip
+        return cues
+
+    with _OCR_LOCK:
+        if cache not in _OCR_RUNS:
+            pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ocr")
+            _OCR_RUNS[cache] = pool.submit(read)
+            pool.shutdown(wait=False)
+        return _OCR_RUNS[cache]
+
+
+def hardsubs_for(ws: Workspace, opts: RunOptions, audio_key: str, log) -> list[HardsubCue]:
+    """Burned-in subtitles of the video, read once and cached in the workspace."""
+    known = hardsubs_known(ws, opts, audio_key)
+    if known is not None:
+        return known
+    return hardsubs_in_background(ws, opts, audio_key, log).result()
 
 
 def run_video(opts: RunOptions, ws: Workspace, log: Callable[[str], None] = print) -> RunOutput:
@@ -140,17 +174,25 @@ def run_video(opts: RunOptions, ws: Workspace, log: Callable[[str], None] = prin
     # A pod boots in 1.5-4 min: rent it first, read the audio and the subtitles meanwhile.
     pod = _pod_in_background(opts, ws, log) if opts.remote else None
     audio_key = audio_key_for(ws, video, log)
+    hardsubs = hardsubs_known(ws, opts, audio_key)
+    ocr: Future | None = None
+    if hardsubs is None and opts.remote:
+        # M19: the pod needs the subtitles at its third stage only (minutes into the job); the
+        # picture is read while the pod works, not before the job is sent (the 38-minute
+        # drama's OCR took 198 s on the laptop)
+        ocr, hardsubs = hardsubs_in_background(ws, opts, audio_key, log), []
+    elif hardsubs is None:
+        hardsubs = hardsubs_for(ws, opts, audio_key, log)
     edits = EditStore.for_job(ws.root, audio_key, opts.tgt).all()
     spec = JobSpec(
         audio_key=audio_key, source_name=video.name, tgt_lang=opts.tgt, src_lang=opts.src,
         profile=opts.profile, transcript_key=transcript_key_for(ws, opts, log),
         speakers_hint=opts.speakers, subs_only=opts.subs_only, edits=edits, export=opts.export,
         analysis_only=opts.analysis_only, confirm_cast=opts.confirm_cast, fresh=opts.fresh,
-        params=parse_params(opts.params),
-        hardsubs=hardsubs_for(ws, opts, audio_key, log),
+        params=parse_params(opts.params), hardsubs=hardsubs,
     )  # fmt: skip
     if opts.remote:
-        return _run_remote(opts, ws, spec, log, pod)
+        return _run_remote(opts, ws, spec, log, pod, ocr)
     cfg = load_config(opts.config_dir)
     res = asyncio.run(run_job(cfg, ws, spec, overrides=overrides_for(cfg, opts.use, opts.fake),
                               log=log))  # fmt: skip
@@ -203,8 +245,15 @@ def _pod_in_background(opts: RunOptions, ws: Workspace, log) -> Future:
 
 
 def _run_remote(
-    opts: RunOptions, ws: Workspace, spec: JobSpec, log, pod: Future | None = None
+    opts: RunOptions,
+    ws: Workspace,
+    spec: JobSpec,
+    log,
+    pod: Future | None = None,
+    ocr: Future | None = None,
 ) -> RunOutput:
+    """`ocr`: the burned-in subtitles still being read; the job waits for them where it first
+    needs them, and they are sent as soon as they are read."""
     from dub import remote
 
     state = (pod or _pod_in_background(opts, ws, log)).result()
@@ -228,11 +277,26 @@ def _run_remote(
         "fresh": spec.fresh, "params": spec.params, "keep_audio": opts.keep_audio,
         "edits": [e.model_dump(mode="json") for e in spec.edits],
         "hardsubs": [c.model_dump() for c in spec.hardsubs],
+        "hardsubs_pending": ocr is not None,
     }  # fmt: skip
     if spec.transcript_key:
         body["transcript_key"] = ensure(spec.transcript_key)
     job_id = dubd.submit(body)
     log(f"[laptop] job {job_id} submitted to pod {state.pod_id}")
+    if ocr is not None:
+
+        def send_hardsubs() -> None:
+            try:
+                cues = ocr.result()
+            except Exception as e:  # noqa: BLE001 - the job goes on without them
+                log(f"[laptop] burned-in subtitles not read ({type(e).__name__}: {e})")
+                cues = []
+            try:
+                dubd.hardsubs(job_id, [c.model_dump() for c in cues])
+            except remote.RemoteError as e:
+                log(f"[laptop] burned-in subtitles not sent: {e}")
+
+        threading.Thread(target=send_hardsubs, daemon=True).start()
     seen = 0
     while True:
         job = dubd.job(job_id, wait=20, seen=seen, bundle=True)

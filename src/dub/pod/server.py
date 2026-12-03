@@ -93,10 +93,28 @@ class Jobs:
         # speakers: the VRAM peaks) while the others translate (LLM, GPU idle) or voice.
         self.phase_a = threading.Semaphore(max(1, cfg.dub.throughput.analyses_at_once))
         self.persists: list[threading.Thread] = []  # copies to the volume after jobs (M19)
+        # jobs sent before the laptop read their burned-in subtitles: job id -> (arrived, cues)
+        self.hardsubs: dict[str, tuple[threading.Event, list[HardsubCue]]] = {}
 
     def running(self) -> int:
         with self.lock:
             return sum(1 for j in self.jobs.values() if j["status"] in ("queued", "running"))
+
+    def set_hardsubs(self, job_id: str, cues: list[HardsubCue]) -> bool:
+        """The burned-in subtitles of a job sent with `hardsubs_pending`; False: no such job
+        waits for them."""
+        with self.lock:
+            slot = self.hardsubs.get(job_id)
+            if slot is None:
+                return False
+            slot[1][:] = cues
+        slot[0].set()
+        return True
+
+    def _wait_hardsubs(self, job_id: str) -> list[HardsubCue] | None:
+        arrived, cues = self.hardsubs[job_id]
+        # a laptop that went away must not hold the job (and the pod) for ever
+        return list(cues) if arrived.wait(HARDSUBS_WAIT_S) else None
 
     def persisting(self) -> bool:
         with self.lock:
@@ -155,6 +173,10 @@ class Jobs:
         # video once it has the dub (dub run without --keep-on-pod); on for older laptops
         keep_audio = bool(body.get("keep_audio", True))
         job_id = uuid.uuid4().hex[:12]
+        wait = None
+        if body.get("hardsubs_pending"):  # read on the laptop while the job runs (M19)
+            self.hardsubs[job_id] = (threading.Event(), [])
+            wait = lambda: self._wait_hardsubs(job_id)  # noqa: E731
         with self.lock:
             self.jobs[job_id] = {
                 "status": "queued",
@@ -164,7 +186,7 @@ class Jobs:
                 "created": time.time(),
             }
         threading.Thread(
-            target=self._run, args=(job_id, spec, overrides, keep_audio), daemon=True
+            target=self._run, args=(job_id, spec, overrides, keep_audio, wait), daemon=True
         ).start()
         return job_id
 
@@ -173,7 +195,9 @@ class Jobs:
             self.jobs[job_id]["log"].append(f"{time.strftime('%H:%M:%S')} {line}")
         self.touch()
 
-    def _run(self, job_id: str, spec: JobSpec, overrides, keep_audio: bool = True) -> None:
+    def _run(
+        self, job_id: str, spec: JobSpec, overrides, keep_audio: bool = True, hardsubs_wait=None
+    ) -> None:
         job = self.jobs[job_id]
         try:
             if self.envs.started and not self.envs.settled.is_set():
@@ -200,6 +224,7 @@ class Jobs:
                     run_job(
                         self.cfg, self.ws, spec, overrides=overrides,
                         log=lambda m: self._log(job_id, m), phase_a_done=phase_a_done,
+                        hardsubs_wait=hardsubs_wait,
                     )
                 )  # fmt: skip
             finally:
@@ -359,6 +384,7 @@ class DubServer:
 
 
 BUSY_FILE = Path(os.environ.get("DUB_BUSY_FILE", "/tmp/dub.busy"))
+HARDSUBS_WAIT_S = 1800  # the longest a job waits for the subtitles the laptop is reading
 BUSY_FRESH_S = 120
 
 
@@ -541,6 +567,16 @@ def make_handler(srv: DubServer):
                     return self._mp3(data)
                 if parts == ["jobs"]:
                     return self._json(200, {"job_id": srv.jobs.submit(body)})
+                if (
+                    len(parts) == 3
+                    and parts[0] == "jobs"
+                    and parts[2] == "hardsubs"
+                    and _ID.match(parts[1])
+                ):
+                    cues = [HardsubCue.model_validate(c) for c in body.get("cues") or []]
+                    if not srv.jobs.set_hardsubs(parts[1], cues):
+                        return self._json(404, {"error": "no job waits for subtitles"})
+                    return self._json(200, {"cues": len(cues)})
                 if parts == ["forget"]:
                     # a finished video's audio, deleted from the volume (dub run, M18)
                     jobs, keys = list(body.get("jobs") or []), list(body.get("keys") or [])

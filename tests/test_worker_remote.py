@@ -768,7 +768,7 @@ def test_one_analysis_at_a_time_and_released_on_failure(cfg, tmp_path, monkeypat
     jobs = server_mod.Jobs(cfg, ws, EnvManager(cfg, tmp_path, ws.root, tmp_path), lambda: None)
     events: list[str] = []
 
-    async def fake_run_job(cfg, ws, spec, *, overrides=None, log=print, phase_a_done=None):
+    async def fake_run_job(cfg, ws, spec, *, overrides=None, log=print, phase_a_done=None, **_):
         events.append(f"start {spec.source_name}")
         time.sleep(0.2)
         events.append(f"analysed {spec.source_name}")
@@ -786,6 +786,84 @@ def test_one_analysis_at_a_time_and_released_on_failure(cfg, tmp_path, monkeypat
     # every analysis started only after the previous one ended
     order = [e.split()[0] for e in events]
     assert order == ["start", "analysed"] * 3
+
+
+def test_a_job_sent_before_its_subtitles_were_read_gets_them_where_it_needs_them(
+    cfg, tmp_path, monkeypatch, dubd
+):
+    """M19: the laptop reads the burned-in subtitles while the pod works; the job waits for
+    them at the step that first needs them."""
+    import time
+
+    from dub.contracts.v1 import HardsubCue
+    from dub.pod import server as server_mod
+
+    ws = Workspace.open(tmp_path / "pod-ws2")
+    jobs = server_mod.Jobs(cfg, ws, EnvManager(cfg, tmp_path, ws.root, tmp_path), lambda: None)
+    got: dict[str, object] = {}
+
+    async def fake_run_job(cfg, ws, spec, *, hardsubs_wait=None, **_):
+        got["before"] = list(spec.hardsubs)
+        got["cues"] = hardsubs_wait() if hardsubs_wait else "no wait"
+        raise RuntimeError("stop here")
+
+    monkeypatch.setattr(server_mod, "run_job", fake_run_job)
+    body = {"audio_key": "a" * 32 + ".m4a", "tgt_lang": "vi", "source_name": "x"}
+    job_id = jobs.submit({**body, "hardsubs_pending": True})
+    time.sleep(0.2)
+    assert "cues" not in got  # waiting
+    cue = HardsubCue(start_ms=0, end_ms=900, text="你好", conf=0.9)
+    assert jobs.set_hardsubs(job_id, [cue]) and not jobs.set_hardsubs("nobody", [cue])
+    deadline = time.time() + 5
+    while time.time() < deadline and jobs.jobs[job_id]["status"] != "error":
+        time.sleep(0.05)
+    assert got == {"before": [], "cues": [cue]}
+    jobs.submit(body)  # subtitles known when sent: no wait
+    deadline = time.time() + 5
+    while time.time() < deadline and got["cues"] != "no wait":
+        time.sleep(0.05)
+    assert got["cues"] == "no wait"
+    # the route: subtitles for a job that waits for none
+    url, _srv = dubd
+    with pytest.raises(remote.RemoteError, match="404"):
+        remote.Dubd(url, "t" * 24).hardsubs("abcdef123456", [cue.model_dump()])
+
+
+def test_the_laptop_reads_a_videos_subtitles_once_and_caches_them(tmp_path, monkeypatch):
+    import threading
+    import time
+
+    from dub import hardsubs_ocr, runner
+    from dub.contracts.v1 import HardsubCue
+
+    calls = []
+
+    def slow(video, log=print):
+        calls.append(video)
+        time.sleep(0.2)
+        return [HardsubCue(start_ms=0, end_ms=900, text="你好", conf=0.9)]
+
+    monkeypatch.setattr(hardsubs_ocr, "available", lambda: True)
+    monkeypatch.setattr(hardsubs_ocr, "burned_subtitles", slow)
+    ws = Workspace.open(tmp_path / "ws")
+    opts = runner.RunOptions(video=tmp_path / "v.mp4", tgt="vi", src="zh", remote=True)
+    key = "b" * 32 + ".m4a"
+    assert runner.hardsubs_known(ws, opts, key) is None  # to be read
+    futs = []
+
+    def start() -> None:
+        futs.append(runner.hardsubs_in_background(ws, opts, key, lambda m: None))
+
+    threads = [threading.Thread(target=start) for _ in range(3)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len({id(f) for f in futs}) == 1 and futs[0].result()[0].text == "你好"
+    assert len(calls) == 1  # three languages at once: one OCR
+    assert runner.hardsubs_known(ws, opts, key)[0].text == "你好"  # cached
+    assert runner.hardsubs_known(ws, runner.RunOptions(video=opts.video, tgt="vi", src="en"),
+                                 key) == []  # fmt: skip
 
 
 def test_two_threads_never_load_models_at_once(monkeypatch):

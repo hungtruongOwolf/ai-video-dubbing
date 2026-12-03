@@ -19,6 +19,7 @@ import json
 import os
 import re
 import statistics
+import time
 import unicodedata
 from collections import Counter
 from collections.abc import Callable
@@ -230,9 +231,12 @@ async def run_job(
     overrides: list[tuple[str, list[str]]] | None = None,
     log: Callable[[str], None] = print,
     phase_a_done: Callable[[], None] | None = None,
+    hardsubs_wait: Callable[[], list[HardsubCue] | None] | None = None,
 ) -> JobResult:
     """One job. `phase_a_done` is called when the analysis (separation, ASR, speakers,
-    sentences) is over: dubd lets the next job's analysis start then (several videos at once)."""
+    sentences) is over: dubd lets the next job's analysis start then (several videos at once).
+    `hardsubs_wait`: the burned-in subtitles are still being read on the laptop; it blocks
+    until they arrive (None: they did not) and is called where the job first needs them."""
     # Every worker call and CPU step holds a thread while it waits (asyncio.to_thread). The
     # default pool (32 threads) was full 29-40% of the voicing time, so fewer lines reached
     # the GPU workers to batch than were in flight.
@@ -343,6 +347,16 @@ async def run_job(
         sorted((w for w in words.words if w.w.strip()), key=lambda w: (w.start_ms, w.end_ms))
     )
     hardsub_stats: dict[str, Any] = {}
+    if hardsubs_wait is not None and base_lang(src_lang) == "zh":
+        t_wait = time.perf_counter()
+        cues = await asyncio.to_thread(hardsubs_wait)
+        waited = time.perf_counter() - t_wait
+        if cues is None:
+            log("      the burned-in subtitles did not arrive from the laptop: going on without")
+        else:
+            spec = dataclasses.replace(spec, hardsubs=cues)
+        if waited >= 1:
+            log(f"      waited {waited:.0f} s for the burned-in subtitles (read on the laptop)")
     if spec.hardsubs and base_lang(src_lang) == "zh":  # the subtitles in the picture win
         fix: HardsubFix = await cx.local(
             "text.hardsubs", hardsub_ops.correct,

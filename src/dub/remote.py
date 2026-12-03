@@ -341,6 +341,10 @@ class Dubd:
     def submit(self, body: dict[str, Any]) -> str:
         return self._json("POST", "/jobs", body)["job_id"]
 
+    def hardsubs(self, job_id: str, cues: list[dict[str, Any]]) -> None:
+        """The burned-in subtitles of a job sent with `hardsubs_pending` (read meanwhile)."""
+        self._json("POST", f"/jobs/{job_id}/hardsubs", {"cues": cues})
+
     def gc(
         self, min_age_s: float = 600, dry_run: bool = False, evict_older_than_s: float | None = None
     ) -> dict[str, Any]:
