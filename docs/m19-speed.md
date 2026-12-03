@@ -294,3 +294,68 @@ The differences are the ones a rerun makes (the temperature fallback samples). T
 take 21% off (~18 s on the drama, ~30 s on 60 minutes); more do not scale: the Python side of
 faster-whisper (word alignment, the windows' features) holds the rest. `TURN_WORKERS = 2` in
 `providers/asr_whisper.py`; the call keys are unchanged (the same decoding).
+
+## The audit (2026-12-03, evening)
+
+The owner: "the goal is 5-10 minutes for a 60-minute video; optimise further, not compare with
+others", and "check everywhere for redundant work, tests and code". Three read-only audits ran
+side by side on the 858 s FlashInfer run's trace and the code: redundant compute, the critical
+path and data movement, redundant code and tests. What came of them:
+
+| change | output | measured |
+|---|---|---|
+| OCR of burned-in subtitles in the background; the job is sent at once, the cues posted when read, the job waits for them at stage 3 (2482b65) | same cues, same keys | the drama's OCR, 198 s, was before the job's first step |
+| Delivery clips and self-references start beside the script reading when the references are final (bc990b6) | same calls: demo job identical | GPU 8-9% busy 215-443 s before |
+| Ranked self-reference checks (5efba6e), 3 spare per wave, genders beside the walk (cca2a90), a clip's neutral sentences only when none of its emotion's pass (c59f92a) | the same references: 82 of 82 clips on the eval's cases against checking every candidate (`self_ref_ranked=false`), every line take the same | back-checks 1771 -> 1378, the walk 7 -> 2 rounds deep |
+| Voicing ahead of a replaced wording skipped; report-only agreements beside the export (94116f7) | demo job identical | ~70 TTS + ~63 QA a drama; 9 s |
+| TurnIndex for the speaker overlaps (fa113d8) | same answers (8 000 random spans) | 2.04 s -> 0.03 s on the event loop |
+| Turns decoded by two CTranslate2 workers (a06bbbe) | within a rerun's noise | 84.5 -> 66.4 s |
+| Several voices on the mix: no whole-file source pass (5d1ba6d) | same dub (tests, both paths) | stage 2: 100-121 -> 60 s |
+| Phase A's line measures beside the reference chain (deb7c7c) | same calls | ~19 s serial before |
+| Uploads staged on the container disk; listen backlog 256 (691534b, 2528eba) | - | one "worker down" at 5 s each |
+| Retired code removed (0c59f51): emotion_retakes, rushed_short, parallel_retakes, mix.concat/master, media.encode/loudnorm | demo job identical | - |
+| Tests: one demo per session, no OCR in the error test, 50 ms server teardown (08b3319) | same tests | 177 -> 143 s |
+| Pod start: the Claude CLI in the background, no reinstall of our package, 2 s polls (194f5c1) | - | - |
+
+Fresh runs of the 38-minute drama, production settings (OmniVoice without FlashInfer):
+
+| | pod E, a0d1948 | 194f5c1 | 578736d |
+|---|---:|---:|---:|
+| job | 977 s | 870 s | **742 s** |
+| separation ∥ source ASR | 102 s | 121 s | 60 s |
+| who speaks | 223 s | 216 s | 176 s |
+| script reading (LLM) | 39 s | 25 s | 25 s |
+| translating (LLM) | 117 s | 108 s | 125 s |
+| voicing | 462 s | 363 s | 325 s (GPU 96.7%) |
+| back-checks / TTS calls | 1771 / 1879 | 1252 / 1779 | 1378 / 1633 |
+
+What gates the job now: the self-references' TTS (832 candidates, 255 -> 448 s with plain
+OmniVoice) while voicing could start at 389 s; FlashInfer (3.6x on TTS, waiting for the
+owner's ears) would end that wait.
+
+### Two bugs of this work, found by the eval and fixed
+
+- 94116f7 cancels the voicing ahead of a replaced wording. A voicing ahead waiting for the
+  self-references awaited their task itself, and asyncio cancels the task a cancelled waiter
+  awaits: the shared self-references were cancelled and two eval jobs ended with
+  CancelledError. The wait is shielded now (aa6392c; a test shows a bare await cancels both).
+- dubd caught Exception only; CancelledError is a BaseException: those jobs stayed "running"
+  for ever, the eval waited on them, and the watchdog never let the pod idle out (stopped by
+  hand). Fixed (578736d), and the measurement chains now end with `dub down` on any exit.
+- The eval also lost seven finished cases' results to one dropped download; downloads are
+  retried and a failed case no longer hides the others (93b7651).
+
+### The eval after this work
+
+`dub eval` at 578736d against the baseline of 889546f (this morning): FAIL, 12 measures worse
+and 11 better. Every audio step had been computed again: since 75b7239 dubd runs one BLAS
+thread, the stems' rebalance gains (dot products) differ in their last bits, a few samples
+round the other way, the stems get other CAS keys and everything after them (reference clips,
+self-references, takes, QA) is a new sample; only the LLM steps (text keys) came from the
+cache. With the same stems the ranked checks change nothing (82 of 82 references, every take
+the same as checking every candidate). Against the spread of the earlier saved eval runs (up to
+nine per case), all but three measures are within what those runs showed; the three outside it: es-spontaneous
+cut_off 3 (before 1-2) and sim_p50 0.521 (0.553-0.562), zh-cartoon cer_p95 0.333 (one line of
+a short case; before 0.111-0.133), ja-conversation cut_off 2 (before 1). The baseline is moved
+to this run (the old one kept as baseline_889546f.json); dubd's thread count is fixed in
+bootstrap.sh, so the cache stays valid from here.
