@@ -82,12 +82,24 @@ class OmniVoiceTTS:
         self.model: Any = None
         self.prompts: dict[tuple[str, str | None], Any] = {}
         self.accepts: set[str] = set()
+        self.loaded: tuple = ()  # the params the model was loaded with (_key)
+
+    @staticmethod
+    def _key(p: dict[str, Any]) -> tuple:
+        """The params that change the loaded model: a call with others reloads it (the worker
+        preloads with the manifest's params; a run's --param must not be served by the model
+        loaded without it, under a call key that says otherwise)."""
+        return (p.get("model", "k2-fsa/OmniVoice"), p.get("revision"), p.get("cache_dir"),
+                bool(p.get("flashinfer")))  # fmt: skip
 
     def load(self, ctx: RunCtx) -> None:
         import torch
         from omnivoice import OmniVoice
 
         p = ctx.params
+        if self.model is not None:  # loaded with other params: free it first
+            self.model, self.prompts = None, {}
+            torch.cuda.empty_cache()
         if p.get("flashinfer"):
             # FlashInfer takes the CUDA version from $CUDA_HOME/bin/nvcc before torch's: the pod
             # image's nvcc is 12.8, and on sm_120 it then refuses to run ("SM 12.x requires CUDA
@@ -109,6 +121,7 @@ class OmniVoiceTTS:
 
             apply_flashinfer(self.model)
         self.accepts = set(inspect.signature(self.model.generate).parameters)
+        self.loaded = self._key(p)
         _install_sampler()
         # One tiny generation so CUDA kernels are compiled and cached now, not on the first
         # line a user edits (that first call was ~3 s slower).
@@ -133,7 +146,7 @@ class OmniVoiceTTS:
     def run_batch(self, op: str, reqs: list[SynthReq], ctx: RunCtx) -> list[SynthRes]:
         if op != "tts.synthesize":
             raise ProviderError(f"{self.manifest.id} does not implement {op}", kind="unsupported")
-        if self.model is None:
+        if self.model is None or self.loaded != self._key(ctx.params):
             self.load(ctx)
         import numpy as np
         import torch
