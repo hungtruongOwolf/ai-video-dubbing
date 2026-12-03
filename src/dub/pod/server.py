@@ -302,7 +302,9 @@ class DubServer:
         self.started = time.time()
         self.jobs = Jobs(cfg, ws, envs, self.touch)
         self.gc_state: dict[str, Any] = {"status": "idle"}  # GC runs in the background
-        self.uploads = ws.root / "uploads"
+        # parts of an upload, joined into the CAS by commit: on the container disk when the
+        # store has a local tier (M19), not written to the network volume to be read back
+        self.uploads = ws.cas.tmp_dir / "uploads" if ws.cas.local else ws.root / "uploads"
 
     def job_files(self, r: dict[str, Any]) -> dict[str, str]:
         """The small result files of a finished job, plus its subtitles, by name."""
