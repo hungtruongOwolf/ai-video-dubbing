@@ -186,7 +186,9 @@ def page(tmp_path, monkeypatch):
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), fetch_server.BaseHTTPRequestHandler)
     port = httpd.server_address[1]
     httpd.RequestHandlerClass = fetch_server.make_handler(app, port)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    threading.Thread(
+        target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    ).start()
     yield types.SimpleNamespace(port=port, app=app, calls=calls, shown=shown)
     httpd.shutdown()
 

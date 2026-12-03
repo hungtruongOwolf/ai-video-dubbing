@@ -85,13 +85,13 @@ def test_clips_are_joined_with_a_gap_and_their_spans_returned(tmp_path):
 
 
 @requires_ffmpeg
-def test_lines_are_voiced_from_their_self_reference(tmp_path, monkeypatch):
+def test_lines_are_voiced_from_their_self_reference(tmp_path, monkeypatch, demo_files):
     """With an engine that copies the reference's language, every line is voiced from a clip
     built by the job (or the fallback it logged), never from the source-language clip."""
     from dub.cli import main
-    from dub.demo import make_demo
     from dub.ops import self_ref
     from dub.providers.fake import FakeTTS
+    from tests.conftest import copy_demo
 
     asked: list[tuple[str, str | None, str | None]] = []
     real = FakeTTS.op_tts_synthesize
@@ -105,7 +105,7 @@ def test_lines_are_voiced_from_their_self_reference(tmp_path, monkeypatch):
     real_check = self_ref.check
     monkeypatch.setattr(self_ref, "check", lambda *a: [w for w in real_check(*a)
                                                        if not w.startswith("closer")])  # fmt: skip
-    video, _ = make_demo(tmp_path / "demo")
+    video = copy_demo(demo_files, tmp_path / "demo")
     ws = tmp_path / "ws"
     args = ["run", str(video), "--to", "vi", "--fake", "--workspace", str(ws), "--speakers", "2",
             "--use", "tts.synthesize=fake_tts_exact",

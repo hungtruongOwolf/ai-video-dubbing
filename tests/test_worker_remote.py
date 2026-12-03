@@ -38,7 +38,9 @@ def _http_cfg(cfg: Config) -> Config:
 def worker(cfg, ws, monkeypatch):
     state = WorkerState("fx", ["fake_tts"], cfg, ws.cas)
     httpd = serve_worker(state, "127.0.0.1", 0)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    threading.Thread(
+        target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    ).start()
     url = f"http://127.0.0.1:{httpd.server_address[1]}"
     monkeypatch.setenv("DUB_WORKERS", json.dumps({"fx": url}))
     yield url
@@ -62,7 +64,9 @@ def test_a_worker_writes_new_files_where_the_job_writes_them(cfg, tmp_path, monk
     cas = CAS(tmp_path / "vol", tmp_path / "loc")
     state = WorkerState("fx", ["fake_tts"], cfg, cas)
     httpd = serve_worker(state, "127.0.0.1", 0)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    threading.Thread(
+        target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    ).start()
     monkeypatch.setenv(
         "DUB_WORKERS", json.dumps({"fx": f"http://127.0.0.1:{httpd.server_address[1]}"})
     )
@@ -136,7 +140,9 @@ def test_a_job_routes_to_a_booting_worker_and_its_calls_wait_for_it(cfg, ws, mon
 
     state = WorkerState("fx", ["fake_tts"], cfg, ws.cas)
     httpd = serve_worker(state, "127.0.0.1", 0)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    threading.Thread(
+        target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    ).start()
     url = f"http://127.0.0.1:{httpd.server_address[1]}"
 
     def worker_comes_up():  # what EnvManager does once the models are loaded
@@ -206,7 +212,9 @@ def dubd(cfg, tmp_path):
     envs = EnvManager(cfg, tmp_path, ws.root, tmp_path)  # no http providers: nothing to start
     srv = DubServer(cfg, ws, envs, token="t" * 24, idle_minutes=60)
     httpd = serve(srv, host="127.0.0.1", port=0)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    threading.Thread(
+        target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    ).start()
     yield f"http://127.0.0.1:{httpd.server_address[1]}", srv
     httpd.shutdown()
 
@@ -227,11 +235,11 @@ def test_dubd_auth_upload_and_download(dubd, tmp_path, monkeypatch):
 
 
 @requires_ffmpeg
-def test_remote_run_end_to_end(dubd, tmp_path):
-    from dub.demo import make_demo
+def test_remote_run_end_to_end(dubd, tmp_path, demo_files):
+    from tests.conftest import copy_demo
 
     url, _ = dubd
-    video, _ = make_demo(tmp_path / "demo")
+    video = copy_demo(demo_files, tmp_path / "demo")
     ws_dir = tmp_path / "laptop-ws"
     ws_dir.mkdir()
     remote.PodState(pod_id="local", url=url, token="t" * 24, gpu="none", ref="dev").save(ws_dir)
@@ -486,7 +494,9 @@ def test_direct_worker_calls_keep_the_pod_awake(cfg, ws, dubd, monkeypatch):
     url, srv = dubd
     state = WorkerState("fx", ["fake_tts"], cfg, ws.cas)
     httpd = serve_worker(state, "127.0.0.1", 0)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    threading.Thread(
+        target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    ).start()
     wurl = f"http://127.0.0.1:{httpd.server_address[1]}"
     monkeypatch.setenv("DUB_WORKERS", json.dumps({"fx": wurl}))
     state.submit("fake_tts", "tts.synthesize", {},
@@ -738,14 +748,14 @@ def test_providers_with_their_own_worker_keep_the_old_ports(tmp_path):
     assert "ecapa_cluster" not in envs["tts"].providers
 
 
-def test_several_videos_on_one_pod(dubd, tmp_path):
+def test_several_videos_on_one_pod(dubd, tmp_path, demo_files):
     # `dub run A B --remote`: both are dubbed on the same pod, one analysis at a time
     import shutil
 
-    from dub.demo import make_demo
+    from tests.conftest import copy_demo
 
     url, srv = dubd
-    video, _ = make_demo(tmp_path / "demo")
+    video = copy_demo(demo_files, tmp_path / "demo")
     other = video.with_name("second.mp4")
     shutil.copyfile(video, other)
     ws_dir = tmp_path / "laptop-ws"

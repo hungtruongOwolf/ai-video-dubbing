@@ -138,11 +138,10 @@ class SimulatedKill(BaseException):
 
 
 @pytest.fixture(scope="module")
-def demo(tmp_path_factory) -> Path:
-    from dub.demo import make_demo
+def demo(tmp_path_factory, demo_files) -> Path:
+    from tests.conftest import copy_demo
 
-    video, _ = make_demo(tmp_path_factory.mktemp("demo"))
-    return video
+    return copy_demo(demo_files, tmp_path_factory.mktemp("demo"))
 
 
 @requires_ffmpeg
@@ -217,7 +216,9 @@ def test_review_app_api(demo, tmp_path):
         threading.Event().wait(0.1)
     assert app.render["error"] is None
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    threading.Thread(
+        target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    ).start()
     base = f"http://127.0.0.1:{httpd.server_address[1]}"
 
     def get(path):

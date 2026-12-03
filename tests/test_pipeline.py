@@ -17,11 +17,10 @@ pytestmark = requires_ffmpeg
 
 
 @pytest.fixture(scope="module")
-def demo(tmp_path_factory) -> Path:
-    from dub.demo import make_demo
+def demo(tmp_path_factory, demo_files) -> Path:
+    from tests.conftest import copy_demo
 
-    video, _ = make_demo(tmp_path_factory.mktemp("demo"))
-    return video
+    return copy_demo(demo_files, tmp_path_factory.mktemp("demo"))
 
 
 def run(video: Path, ws: Path, *extra: str) -> int:
@@ -95,7 +94,9 @@ def test_exact_duration_engine_and_subs_only(demo, tmp_path):
 
 
 def test_without_fake_the_error_explains_what_is_missing(demo, tmp_path, capsys):
-    assert main(["run", str(demo), "--to", "vi", "--workspace", str(tmp_path / "ws")]) == 3
+    # --no-hardsubs: the error comes before any model, the OCR of the picture took 13 s here
+    assert main(["run", str(demo), "--to", "vi", "--workspace", str(tmp_path / "ws"),
+                 "--no-hardsubs"]) == 3  # fmt: skip
     err = capsys.readouterr().err
     assert "No runnable provider" in err and "--fake" in err
 

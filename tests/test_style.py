@@ -80,8 +80,15 @@ def test_the_style_text_goes_into_the_system_prompt_not_the_payload(cfg, ws, mon
     m = cfg.providers["claude_cli"]
     ctx = RunCtx(cas=ws.cas, manifest=m, params=m.params, prompts_dir=cfg.prompts_dir,
                  log=lambda _: None)  # fmt: skip
-    u = Unit(id="u1", speaker="S1", sentence_ids=["s"], start_ms=0, end_ms=1000, text="都坐下了",
-             n_words=4)
+    u = Unit(
+        id="u1",
+        speaker="S1",
+        sentence_ids=["s"],
+        start_ms=0,
+        end_ms=1000,
+        text="都坐下了",
+        n_words=4,
+    )
     req = TranslateReq(src_lang="zh", tgt_lang="vi", units=[u], context=ContextSheet(),
                        style="# Corrections by the reviewer\nNGOI-DI")  # fmt: skip
     ClaudeCLI(m).run("mt.translate", req, ctx)
