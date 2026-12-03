@@ -103,15 +103,15 @@ the M18c one is kept as `baseline_m18c.json`).
 
 `dub bench speed "video dài.mp4" --remote --profile final --fresh`, RTX PRO 4500 Blackwell.
 
-| Step | 2026-12-02, 1 GPU | 2026-12-03 code 889546f, 1 GPU |
-|---|---:|---:|
-| separate ∥ transcribe | 126 s | 99 s |
-| who speaks when (3 LLM readings) | 281 s | 315 s |
-| summary, glossary, cast | 42 s | 42 s |
-| translate (LLM, 8 in flight) | 150 s | 292 s |
-| voice and fit | 537 s | 342 s |
-| mix | 37 s | 33 s |
-| **job** | **1178 s** | **1128 s** |
+| Step | 2026-12-02, 1 GPU | 2026-12-03 code 889546f, 1 GPU | fdbd74e (cascade, speaker windows at once, 16 LLM calls), 1 GPU, cold pod |
+|---|---:|---:|---:|
+| separate ∥ transcribe | 126 s | 99 s | 222 s (the pod had just booted: separation 159 s instead of ~70) |
+| who speaks when (3 LLM readings) | 281 s | 315 s | 269 s (readings 87 s instead of 176) |
+| summary, glossary, cast | 42 s | 42 s | 46 s |
+| translate (LLM) | 150 s | 292 s | 122 s (16 in flight) |
+| voice and fit | 537 s | 342 s | 519 s |
+| mix | 37 s | 33 s | 37 s |
+| **job** | **1178 s** | **1128 s** | **1219 s** (997 s without the cold separation's step, against 1029 s) |
 
 Translation took twice as long on 12-03 (74 calls in 262 s: the LLM was slower), and the GPU
 used that time for the self-references (94% busy while translating), so the voicing step
@@ -119,3 +119,37 @@ shrank by as much. The GPU work after the separation is about 600 s either way: 
 that is the floor once the LLM steps are fast. Lanes on 12-03: ASR 770 s busy (back-checks
 2042, transcriptions 1743 of which ~1000 language passes of self-reference candidates), TTS
 583 s, LLM 662 s.
+
+The LLM steps got 216 s faster, and the voicing 177 s slower: the GPU no longer had the
+translation's minutes to build the self-references in. Translation and voicing together took
+634 s and 641 s. On one GPU the work of the GPU is the critical path now: only making it
+lighter or faster shortens the job (the cascade saved 203 back-checks and 256 transcription
+calls here; the TTS made 1949 takes). A cold pod costs about 2 minutes more (the workers still
+loading when the job starts), and a new video always meets a cold pod.
+
+Language identification in batches was tried and dropped: Whisper large-v3 pads every take to
+a 30 s window, so each check is a full encoder pass, but one pass already fills the GPU: 64
+self-reference takes took 72 ms each one at a time and 75 ms each in batches of 16 (and the
+batched probabilities did not match). The language checks cost ~72 s of GPU per drama.
+
+## OmniVoice's FlashInfer path (probe, not in the dub yet)
+
+`experiments/tts_flashinfer_env.sh` on the RTX PRO 4500 Blackwell: OmniVoice at its FlashInfer
+commit (master 28bc088; PyPI 0.2.1 has none) in an env of its own on the pod's container disk.
+On sm_120 FlashInfer needs CUDA 12.9 (torch 2.8.0+cu129 and its cu129 prebuilt kernels), and
+`CUDA_HOME` pointing away from the image's nvcc 12.8, which it reads first.
+
+64 lines of the drama (its translations, prompts and lengths), batches of 16, 16 steps:
+
+| | plain | FlashInfer |
+|---|---:|---:|
+| wall (150 s of speech) | 21.2 s | 5.9 s (3.6x) |
+| CER mean / lines over 0.1 | 0.0143 / 4 | 0.0192 / 3 (paired: 3 better, 10 worse) |
+| p(vi) mean / under 0.98 | 0.871 / 14 | 0.871 / 15 |
+| likeness (sim_ratio) mean | 0.799 | 0.801 (paired: 34 better, 29 worse) |
+| cut off | 0 | 0 |
+
+The takes are not the same samples (another numerical path), and measure the same within
+what a resample moves. Not in the dub yet: the owner's ears first (kit nghe-flashinfer, 16
+lines), and the env adds ~9.5 GB (torch for CUDA 12.9 and FlashInfer's 2.9 GB of kernels) to a
+network volume with ~8 GB free.
