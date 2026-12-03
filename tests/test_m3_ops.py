@@ -96,9 +96,9 @@ def test_numpy_resampling_keeps_speech_band_and_removes_aliases():
 def test_master_reaches_the_target_loudness_with_one_gain(tmp_path):
     import numpy as np
 
-    from dub.contracts.v1 import MasterReq
+    from dub.contracts.v1 import ExportReq
     from dub.ops.audio_io import write_wav
-    from dub.ops.mix import integrated_lufs, master
+    from dub.ops.mix import export, integrated_lufs
     from dub.store.cas import CAS
 
     cas = CAS(tmp_path / "cas")
@@ -107,7 +107,7 @@ def test_master_reaches_the_target_loudness_with_one_gain(tmp_path):
     src = tmp_path / "in.wav"
     write_wav(src, np.stack([quiet, quiet], axis=1), 48000)
     assert integrated_lufs(src) < -30
-    res = master(MasterReq(audio_key=cas.put_file(src), loudness_lufs=-16.0), cas)
+    res = export(ExportReq(keys=[cas.put_file(src)], loudness_lufs=-16.0), cas)
     assert abs(integrated_lufs(cas.path(res.audio_key)) + 16.0) < 1.0
     assert abs(res.dur_ms - 6000) < 100
 

@@ -138,9 +138,6 @@ class EnvManager:
             for n, e in self.envs.items()
         }
 
-    def all_ready(self) -> bool:
-        return all(e.status == "ready" for e in self.envs.values())
-
     def stop(self) -> None:
         for e in self.envs.values():
             if e.proc and e.proc.poll() is None:

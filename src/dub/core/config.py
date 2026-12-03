@@ -129,9 +129,6 @@ class Langpack(Cfg):
     # silence after the line pays for it, timing.pause_lengthen); None = as voiced
     pause_stop_ms: int | None = None
     pause_comma_ms: int | None = None
-    # M18: a take of the full wording faster than this many units per voiced second (at the
-    # actor's pace) is voiced from its checked short wording too (timing.rushed_short)
-    rushed_voiced_per_s: float | None = None
     joiner: str = " "  # "" for zh/ja/th
     # M8: a short line takes longer than its units at the average rate (the onset, the
     # lengthened last syllable). Its planned length is multiplied by short_boost up to
@@ -231,10 +228,6 @@ class TimingCfg(Cfg):
     # M18: pauses at the text's breaks lengthened to the langpack's pause_stop_ms /
     # pause_comma_ms, into the line's own half of the gap after it, before the slowdown
     pause_lengthen: bool = True
-    # M18: a line still rushed after its timing (langpack rushed_voiced_per_s) is voiced from
-    # its short wording when the LLM check found it says the same (mt.check_short); off: the
-    # owner heard the short wordings the same or worse (docs/m18-pacing-emotion.md)
-    rushed_short: bool = False
     # A line is planned at the actor's pace in it (dub.ops.pace): (their rate in the line /
     # their median rate) ** pace_follow, within pace_range; 0 = every line at the average rate
     pace_follow: float = 0.7
@@ -286,9 +279,6 @@ class ThroughputCfg(Cfg):
     # After phase A, unload the models only phase A uses (separation, source ASR, sentence
     # boundaries) so the TTS batches have room. "auto": on GPUs under 30 GB (24 GB cards).
     free_phase_a_models: bool | Literal["auto"] = "auto"
-    # When take 0 of a line fails QA, voice its other takes (and other wordings) at once
-    # instead of one after another: shorter retake chains, more work queued at once.
-    parallel_retakes: bool = False  # M10 A/B: slower (more work queued, same choices)
     # dubd: jobs analysing at once (separation, ASR, speakers); the others translate or voice
     analyses_at_once: int = 1
     # CPU steps (ffmpeg, numpy) a job runs at once; 0: from the container's CPU quota less a
@@ -372,13 +362,6 @@ class VoiceCfg(Cfg):
     # ...and every line with a clear emotion is voiced from its clip saying sentences of the
     # LINE's emotion (one reference per clip and emotion), the clip's own emotion aside
     self_ref_emotion_lines: bool = True
-    # M18: a line with a clear emotion whose take emotion2vec hears with p(that emotion) under
-    # emotion_retake_below gets this many more takes (at once); the one heard most in the
-    # emotion is kept among those that pass the QA gate (0 = off; off: by ear never better,
-    # docs/m18-pacing-emotion.md)
-    emotion_retakes: int = 0
-    emotion_retake_below: float = 0.3
-    emotion_retake_margin: float = 0.15
 
 
 class SpeakersCfg(Cfg):

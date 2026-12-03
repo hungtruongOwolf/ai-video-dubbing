@@ -184,7 +184,7 @@ the job.
 ## The network volume on the event loop
 
 What a fresh job does ~15 000 times (one per computed call), measured on pod D with the job's
-own code (`Memo`, `CAS`), 300 times each, one at a time:
+own code (`Memo`, `CAS`), 300 times each, one at a time (`experiments/store_latency.py`):
 
 | operation | network volume (MooseFS) | container disk |
 |---|---:|---:|

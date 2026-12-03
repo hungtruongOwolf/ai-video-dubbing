@@ -43,13 +43,8 @@ timing:
   # p25 460 -> 620 ms (the actor's 540), under 200 ms 2.5% -> 1.3% (the actor's 1.3%), comma
   # p50 400 -> 440 (505); speech rate unchanged (5.38 / 6.15 syllables per voiced s, p50 / p90)
   pause_lengthen: true
-  # M18: a take of the full wording faster than the langpack's rushed_voiced_per_s (vi 6.2) is
-  # voiced from its checked short wording too, kept when heard right and >= 0.3 slower: 21 of
-  # 30 such lines on the drama (those with a break inside: 6.1 -> 5.9 syllables per voiced s).
-  # Off: by ear (blind, kit nghe-m18) the short wordings were the same or worse (5 -> 5, 5 -> 4:
-  # "Nhưng giờ anh được ở đây" without "với em"); the words the short one drops ("với em",
-  # "nhé", "hãy") are worth more to the owner than 0.2 syllables per second
-  rushed_short: false
+  # (M18's rushed_short, a rushed line voiced from its short wording, was removed in M19: by
+  # ear, blind, kit nghe-m18, the short wordings were the same or worse; docs/m18-pacing-emotion.md)
 
 # QA gate for every dubbed take (see src/dub/ops/qa.py). Final renders try up to `takes` seeds.
 qa:
@@ -135,14 +130,8 @@ voice:
   # 0.11 -> 0.26, pitch-range agreement 0.07 -> 0.30, p(vi) 0.881 -> 0.886, likeness 0.773 ->
   # 0.751 (experiments/emo_line.py); the owner rated it 4.71 -> 4.88 (blind, 14 lines)
   self_ref_emotion_lines: true
-  # M18: a clear-emotion line whose take emotion2vec hears with p(its emotion) < 0.3 gets 2
-  # more takes in its own voice; the one heard most in it (+0.15) is kept among those passing
-  # QA. Drama: 101 of 136 clear lines retaken, 19 kept; same top emotion 0.235 -> 0.301 (41 of
-  # 136 lines against 32), heard neutral 68 -> 64; QA, CER, cut-offs unchanged.
-  # Off: by ear the retakes were never better (blind kits nghe-m18 + nghe-m18b, "does it sound
-  # natural": 7 retaken lines, 0 better, 4 worse, 3 the same; "Mai anh đừng đến muộn nhé" heard
-  # happy 1.00 by emotion2vec, rated 4 -> 3, likeness 0.845 -> 0.693)
-  emotion_retakes: 0
+  # (M18's emotion_retakes, more takes for a line not heard in its emotion, was removed in M19:
+  # by ear never better, blind kits nghe-m18 + nghe-m18b: 7 retaken lines, 0 better, 4 worse)
 
 # Who says each line: the LLM reads the script this many times (concurrently) and each line
 # goes to the character most readings give it; lines the readings disagree on are flagged.
@@ -175,7 +164,6 @@ throughput:
   # queued only lengthened the queues of the single-runner workers. The code before M10 took
   # 87.8 s on the same lines with far fewer back-checks to compute (cached).
   units_in_flight: 24
-  parallel_retakes: false
   # M19: the job's files and results on the pod's container disk, what outlives the pod copied
   # to the network volume after the job. On the volume a result took 29 ms to store (p95 50 ms)
   # and 3-14 ms to look up, 30x the container disk, ~15 000 times a job on its event loop.

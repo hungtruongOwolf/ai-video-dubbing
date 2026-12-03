@@ -18,15 +18,13 @@ import numpy as np
 
 from dub.contracts.v1 import (
     AudioRes,
-    ConcatReq,
     ExportReq,
-    MasterReq,
     RebalanceReq,
     Stems,
     Tile,
     TileReq,
 )
-from dub.ops.audio_io import duration_ms, read_wav, read_wav_range, write_wav
+from dub.ops.audio_io import read_wav, read_wav_range, write_wav
 from dub.ops.media import probe, run_ffmpeg
 from dub.store.cas import CAS
 
@@ -112,14 +110,6 @@ def _join_tiles(keys: list[str], cas: CAS, out) -> None:
                     w.writeframes(frames)
 
 
-def concat(req: ConcatReq, cas: CAS) -> AudioRes:
-    """Join WAV tiles (same format) into one stored WAV."""
-    out = cas.tmp_path(".wav")
-    _join_tiles(req.keys, cas, out)
-    dur = duration_ms(out)
-    return AudioRes(audio_key=cas.put_file(out, move=True), dur_ms=dur)
-
-
 def integrated_lufs(path) -> float | None:
     """EBU R128 integrated loudness of a file (ffmpeg's ebur128 filter, ~3 s per hour)."""
     import re
@@ -138,20 +128,15 @@ def integrated_lufs(path) -> float | None:
     return float(m[-1])
 
 
-def master(req: MasterReq, cas: CAS) -> AudioRes:
-    """Loudness-normalise the whole track (EBU R128) and encode AAC in an .m4a.
-
-    One static gain to the target integrated loudness, then a true-peak limiter at -1.5 dBTP:
-    the mix keeps its dynamics (ffmpeg's dynamic loudnorm rode the gain and, at 192 kHz
-    internally, took ~50 s per hour of audio). The AAC "fast" coder halves the encode time
-    (81 -> 44 s per hour on the pod) at a bitrate where the difference is not audible.
-    """
-    return _master_file(cas.path(req.audio_key), req.loudness_lufs, req.bitrate, cas)
-
-
 def export(req: ExportReq, cas: CAS) -> AudioRes:
-    """The tiles joined into a temporary WAV and mastered (`master`): only the .m4a is stored.
-    The full-length WAV is ~100 MB per 38 minutes and nothing reads it but the mastering."""
+    """The tiles joined into a temporary WAV and mastered: only the .m4a is stored. The
+    full-length WAV is ~100 MB per 38 minutes and nothing reads it but the mastering (M19).
+
+    Mastering: one static gain to the target integrated loudness (EBU R128), then a true-peak
+    limiter at -1.5 dBTP, AAC in an .m4a: the mix keeps its dynamics (ffmpeg's dynamic
+    loudnorm rode the gain and, at 192 kHz internally, took ~50 s per hour of audio). The AAC
+    "fast" coder halves the encode time (81 -> 44 s per hour on the pod) at a bitrate where the
+    difference is not audible."""
     tmp = cas.tmp_path(".wav")
     try:
         _join_tiles(req.keys, cas, tmp)

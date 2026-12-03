@@ -20,7 +20,6 @@ from dub.contracts.v1 import (
     AudioRes,
     CutReq,
     DecodeReq,
-    EncodeReq,
     EndLevel,
     MediaInfo,
     StretchReq,
@@ -266,42 +265,4 @@ def trim(req: TrimReq, cas: CAS) -> TrimRes:
         dur_ms=round((b - a) * 1000 / sr),
         lead_ms=round(a * 1000 / sr),
         tail_ms=round((len(mono) - b) * 1000 / sr),
-    )
-
-
-def encode(req: EncodeReq, cas: CAS) -> AudioRes:
-    """WAV -> AAC in an .m4a container: ~85 MB per hour instead of ~660 MB, so the result
-    downloads quickly; the laptop then muxes it with stream copy."""
-    out = cas.tmp_path(".m4a")
-    run_ffmpeg(
-        [
-            "-i",
-            str(cas.path(req.audio_key)),
-            "-c:a",
-            req.codec,
-            "-b:a",
-            req.bitrate,
-            "-movflags",
-            "+faststart",
-            str(out),
-        ]
-    )
-    info = probe(out)
-    dur = round(float(info.get("format", {}).get("duration", 0)) * 1000)
-    return AudioRes(audio_key=cas.put_file(out, move=True), dur_ms=dur)
-
-
-def loudnorm(src: Path, dst: Path, lufs: float) -> None:
-    run_ffmpeg(
-        [
-            "-i",
-            str(src),
-            "-af",
-            f"loudnorm=I={lufs}:TP=-1.5:LRA=11",
-            "-ar",
-            "48000",
-            "-c:a",
-            "pcm_s16le",
-            str(dst),
-        ]
     )

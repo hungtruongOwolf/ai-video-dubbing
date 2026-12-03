@@ -746,12 +746,6 @@ class SpeechRegions(Model):
     regions: list[tuple[int, int]]  # (start_ms, end_ms) where someone speaks
 
 
-class EncodeReq(Model):
-    audio_key: str
-    codec: str = "aac"
-    bitrate: str = "192k"
-
-
 class TileReq(Model):
     """Mix one fixed 30 s slice of the timeline: the bed plus every clip overlapping it."""
 
@@ -766,18 +760,6 @@ class Tile(Model):
     start_ms: int
     end_ms: int
     audio_key: str  # 48 kHz stereo WAV, not loudness-normalised
-
-
-class ConcatReq(Model):
-    keys: list[str]
-
-
-class MasterReq(Model):
-    """Final loudness normalisation + AAC encode of the whole dub track."""
-
-    audio_key: str
-    loudness_lufs: float = -16.0
-    bitrate: str = "192k"
 
 
 class ExportReq(Model):
@@ -927,13 +909,10 @@ ALL_MODELS: list[type[BaseModel]] = [
     RouteTrace,
     TileReq,
     Tile,
-    ConcatReq,
-    MasterReq,
     Edit,
     RefsReq,
     VoiceRef,
     RefBank,
-    EncodeReq,
     SpeakerLine,
     SpeakersReq,
     Character,

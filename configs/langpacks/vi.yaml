@@ -18,9 +18,6 @@ pause_stop_ms: 600
 # commas as voiced: lengthened to 400 ms, the owner rated 1 line better, 2 worse, 3 the same
 # (blind, kit nghe-m18; "Cứ thuê trước, sau này..." 5 -> 4 twice); full stops 1 better, 2 same
 pause_comma_ms: null
-# M18: still this fast (syllables per voiced second) after its timing: the short wording, when
-# it was checked to say the same (the drama's p90 was 6.15 after the slowdown)
-rushed_voiced_per_s: 6.2
 joiner: " "
 # M8 (experiments/short_lines.py, 6 voices x 12 lines): lines of 4-6 syllables were understood
 # 67% of the time at the average rate, 96% at 1.6x, 75% at 2x; 2-3 syllables 19% -> 31-33%
