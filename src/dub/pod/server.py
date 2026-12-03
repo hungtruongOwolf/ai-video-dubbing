@@ -259,7 +259,9 @@ class Jobs:
                     self.persists.append(t)
                 t.start()
             job["status"] = "done"
-        except Exception as e:  # noqa: BLE001 - report every failure to the laptop
+        # CancelledError too (a BaseException): a job it ended stayed "running" for ever, the
+        # laptop waited on it and the watchdog never let the pod idle out (eval, 2026-12-03)
+        except (Exception, asyncio.CancelledError) as e:  # noqa: BLE001 - report every failure
             traceback.print_exc()
             job["error"] = f"{type(e).__name__}: {e}"
             job["status"] = "error"

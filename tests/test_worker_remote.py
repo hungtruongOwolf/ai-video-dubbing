@@ -839,6 +839,27 @@ def test_a_job_sent_before_its_subtitles_were_read_gets_them_where_it_needs_them
         remote.Dubd(url, "t" * 24).hardsubs("abcdef123456", [cue.model_dump()])
 
 
+def test_a_job_ended_by_a_cancellation_is_an_error_not_running_for_ever(cfg, tmp_path, monkeypatch):
+    import asyncio
+    import time
+
+    from dub.pod import server as server_mod
+
+    ws = Workspace.open(tmp_path / "pod-ws3")
+    jobs = server_mod.Jobs(cfg, ws, EnvManager(cfg, tmp_path, ws.root, tmp_path), lambda: None)
+
+    async def fake_run_job(cfg, ws, spec, **_):
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(server_mod, "run_job", fake_run_job)
+    job_id = jobs.submit({"audio_key": "a" * 32 + ".m4a", "tgt_lang": "vi", "source_name": "x"})
+    deadline = time.time() + 5
+    while time.time() < deadline and jobs.jobs[job_id]["status"] in ("queued", "running"):
+        time.sleep(0.05)
+    assert jobs.jobs[job_id]["status"] == "error" and jobs.running() == 0
+    assert "CancelledError" in jobs.jobs[job_id]["error"]
+
+
 def test_the_laptop_reads_a_videos_subtitles_once_and_caches_them(tmp_path, monkeypatch):
     import threading
     import time
