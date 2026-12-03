@@ -291,6 +291,9 @@ def build_parser() -> argparse.ArgumentParser:
     up.add_argument("--gpu", default=None, help='GPU type id, e.g. "NVIDIA A40"')
     up.add_argument("--candidates", action="store_true",
                     help="also install and start the candidate engines' own envs")  # fmt: skip
+    up.add_argument("--anywhere", action="store_true",
+                    help="rent in any data center without the network volume (the envs and "
+                    "models installed on the pod's own disk at boot)")  # fmt: skip
     _common(up)
     dn = sub.add_parser("down", help="terminate the GPU pod (the volume and cache stay)")
     _common(dn)
@@ -833,6 +836,7 @@ def cmd_up(a) -> int:
     cfg_dir = a.config_dir or default_config_dir()
     pod_cfg = remote.PodConfig.load(cfg_dir)
     pod_cfg.candidates = pod_cfg.candidates or a.candidates
+    pod_cfg.force_anywhere = getattr(a, "anywhere", False)
     try:
         remote.pod_up(
             pod_cfg,

@@ -285,6 +285,31 @@ def test_pod_body_shape():
     assert two["gpu"]["count"] == 2 and two["env"]["DUB_GPU_COUNT"] == "2"
 
 
+def test_without_the_volume_the_pod_can_go_to_any_data_center():
+    cfg = remote.PodConfig(image="img", gpus=["A", "L4", "B"], volume_id="vol1",
+                           data_center="EU-RO-1", slow_gpus=["L4"])  # fmt: skip
+    # the fast GPUs where the volume is, then anywhere; the slow one after both
+    assert remote.placements(cfg, cfg.gpus) == [
+        ("A", True),
+        ("B", True),
+        ("A", False),
+        ("B", False),
+        ("L4", True),
+        ("L4", False),
+    ]
+    body = remote.pod_body(cfg, "A", "abc123", "tok", claude_secret=False, volume=False)
+    assert "mounts" not in body and "dataCenterIds" not in body
+    assert body["disk"] == 150 and body["env"]["DUB_NO_VOLUME"] == "1"
+    cfg.anywhere = False
+    assert remote.placements(cfg, cfg.gpus) == [("A", True), ("B", True), ("L4", True)]
+    cfg.force_anywhere = True  # dub up --anywhere
+    assert remote.placements(cfg, cfg.gpus) == [("A", False), ("B", False), ("L4", False)]
+    cfg.force_anywhere, cfg.volume_id = False, None  # no volume at all: anywhere
+    assert all(not v for _, v in remote.placements(cfg, cfg.gpus))
+    # an old pod.json without the field: a pod with the volume
+    assert remote.PodState(pod_id="p", url="u", token="t", gpu="g", ref="r").volume is True
+
+
 def test_workers_split_over_two_gpus():
     from dub.pod.envs import gpu_for
 

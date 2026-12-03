@@ -107,6 +107,18 @@ class PodConfig:
     # one GPU the voicing waited on both (the drama: ASR lane 65% busy, TTS 53%).
     # DUB_GPU_COUNT overrides it for one command.
     gpu_count: int = 1
+    # M19: the network volume pins the pod to its data center, and that data center often
+    # has none of the list in stock (2026-12-03: the RTX PRO 4500 only in EU-RO-1, the 5090
+    # only in EUR-NO-1, so the job got an L4). With `anywhere`, when no fast GPU of the list
+    # is free there, the pod is rented in any data center without the volume: it installs
+    # its envs and models on its own disk (anywhere_disk_gb) at boot, and the cache of
+    # earlier dubs (a re-render's) is not there.
+    anywhere: bool = True
+    anywhere_disk_gb: int = 150
+    # GPUs tried only after every other placement: slower for the same price (an L4 took
+    # the 38-minute drama 985 s, the RTX PRO 4500 623 s, at $0.69 against $0.72 an hour)
+    slow_gpus: list[str] = field(default_factory=list)
+    force_anywhere: bool = False  # dub up --anywhere: without the volume even when free
 
     @classmethod
     def load(cls, config_dir: Path) -> PodConfig:
@@ -132,6 +144,7 @@ class PodState:
     ref: str
     created_at: float = field(default_factory=time.time)
     cost_per_hr: float | None = None
+    volume: bool = True  # False: rented without the network volume (PodConfig.anywhere)
 
     @staticmethod
     def path(ws_root: Path) -> Path:
@@ -430,8 +443,28 @@ def git_ref(repo_root: Path) -> str:
     return head
 
 
+def placements(cfg: PodConfig, gpus: list[str]) -> list[tuple[str, bool]]:
+    """(GPU, with the network volume) in the order they are tried: the fast GPUs where the
+    volume is, then anywhere without it (PodConfig.anywhere), then the slow ones likewise."""
+    fast = [g for g in gpus if g not in cfg.slow_gpus]
+    slow = [g for g in gpus if g in cfg.slow_gpus]
+    if not cfg.volume_id or cfg.force_anywhere:
+        return [(g, False) for g in fast + slow]
+    out: list[tuple[str, bool]] = []
+    for group in (fast, slow):
+        out += [(g, True) for g in group]
+        out += [(g, False) for g in group] if cfg.anywhere else []
+    return out
+
+
 def pod_body(
-    cfg: PodConfig, gpu: str, ref: str, token: str, claude_secret: bool, hf_secret: bool = False
+    cfg: PodConfig,
+    gpu: str,
+    ref: str,
+    token: str,
+    claude_secret: bool,
+    hf_secret: bool = False,
+    volume: bool = True,
 ) -> dict:
     env = {
         "DUB_TOKEN": token,
@@ -465,10 +498,13 @@ def pod_body(
     }
     if cfg.min_cuda:
         body["gpu"]["minCudaVersion"] = cfg.min_cuda
-    if cfg.volume_id:
+    if cfg.volume_id and volume:
         body["mounts"] = {"network": [{"volumeId": cfg.volume_id, "path": "/workspace"}]}
-    if cfg.data_center:
-        body["dataCenterIds"] = [cfg.data_center]
+        if cfg.data_center:
+            body["dataCenterIds"] = [cfg.data_center]
+    else:  # any data center: the envs, models and workspace on the pod's own disk
+        body["disk"] = max(cfg.container_disk_gb, cfg.anywhere_disk_gb)
+        env["DUB_NO_VOLUME"] = "1"
     return body
 
 
@@ -501,7 +537,7 @@ def pod_up(
             has_hf = "HF_TOKEN" in pod_env or (
                 bool(cfg.hf_secret) and cfg.hf_secret in api.secret_names()
             )
-            body = pod_body(cfg, state.gpu, ref, state.token, has_secret, has_hf)
+            body = pod_body(cfg, state.gpu, ref, state.token, has_secret, has_hf, state.volume)
             api.update_pod(state.pod_id, {"env": body["env"], "cmd": body["cmd"]})
             extra = " with the candidate engines" if cfg.candidates else ""
             log(f"[up] updating the pod's code {state.ref[:8]} -> {ref[:8]}{extra} (restart)")
@@ -519,9 +555,10 @@ def pod_up(
                 f"[up] no Runpod secret '{cfg.claude_secret}': translation with claude_cli will "
                 "not work on the pod (see docs/m1-gpu-pod.md)"
             )
-        pod, gpu = create_with_retry(
-            api, lambda g: pod_body(cfg, g, ref, token, has_secret, has_hf), gpus or cfg.gpus,
-            cfg.capacity_wait_minutes, cfg.capacity_retry_s, log,
+        pod, (gpu, volume) = create_with_retry(
+            api, lambda p: pod_body(cfg, p[0], ref, token, has_secret, has_hf, p[1]),
+            placements(cfg, gpus or cfg.gpus), cfg.capacity_wait_minutes, cfg.capacity_retry_s,
+            log, label=_placement,
         )  # fmt: skip
         state = PodState(
             pod_id=pod["id"],
@@ -530,25 +567,37 @@ def pod_up(
             gpu=gpu,
             ref=ref,
             cost_per_hr=pod.get("cost"),
+            volume=volume,
         )
         state.save(ws_root)
         log(f"[up] created pod {state.pod_id} on {gpu} at ${state.cost_per_hr}/h, code {ref[:8]}")
+        if not volume:
+            where = pod.get("dataCenterId") or "another data center"
+            log(f"[up] in {where}, without the network volume: its first boot installs the "
+                "envs and models on its own disk (minutes more), and the cache of earlier "
+                "dubs is not there")  # fmt: skip
     wait_ready(state, log, wait_minutes, until=until)
     return state
 
 
+def _placement(p: tuple[str, bool]) -> str:
+    return f"{p[0]} ({'with the volume' if p[1] else 'any data center'})"
+
+
 def create_with_retry(
     api: Runpod,
-    body_for: Callable[[str], dict],
-    gpus: list[str],
+    body_for: Callable[[Any], dict],
+    gpus: list,
     wait_minutes: float,
     retry_s: float,
     log: Callable[[str], None] = print,
     sleep: Callable[[float], None] = time.sleep,
     now: Callable[[], float] = time.time,
-) -> tuple[dict, str]:
-    """Create the pod on the first GPU of the list in stock; when none is, try the list again
-    every retry_s for up to wait_minutes. Errors other than capacity are raised at once."""
+    label: Callable[[Any], str] = str,
+) -> tuple[dict, Any]:
+    """Create the pod on the first placement of the list in stock (a GPU, or a GPU and where:
+    `placements`); when none is, try the list again every retry_s for up to wait_minutes.
+    Errors other than capacity are raised at once."""
     deadline = now() + wait_minutes * 60
     rounds = 0
     while True:
@@ -557,11 +606,11 @@ def create_with_retry(
             try:
                 return api.create_pod(body_for(gpu)), gpu
             except RemoteError as e:
-                errors.append(f"{gpu}: {e}")
+                errors.append(f"{label(gpu)}: {e}")
                 if not any(h in str(e).lower() for h in CAPACITY_HINTS):
                     raise
                 if rounds == 0:
-                    log(f"[up] {gpu}: no capacity, trying the next GPU")
+                    log(f"[up] {label(gpu)}: no capacity, trying the next")
         rounds += 1
         if now() + retry_s > deadline:
             raise RemoteError(
