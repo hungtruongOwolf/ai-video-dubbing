@@ -459,19 +459,68 @@ async def run_job(
         if auto:
             log(f"      {len(auto)} lines kept original (songs, background voices, "
                 f"{len(cries)} laughs and cries)")  # fmt: skip
-    # Speaker embedding of every line: picks the most typical reference clip per speaker and
-    # gives the QA gate each speaker's centroid. Purity: share of a line spoken by its speaker.
-    emb: Embeddings = await cx.call(
-        "audio.embed",
-        EmbedReq(audio_key=vocals16.audio_key, spans=[(u.start_ms, u.end_ms) for u in voiced]),
-    )
-    unit_vectors = dict(zip((u.id for u in voiced), emb.vectors, strict=True))
+    # Purity: share of a line spoken by its speaker.
     purity = {
         u.id: 1.0
         if u.id in ue.speaker
         else round(diar_ops.purity(u.start_ms, u.end_ms, u.speaker, diar.turns), 3)
         for u in voiced
     }
+
+    # M19: each line's delivery, its emotion and the voice hints need only the separated voices
+    # and the lines: they run beside the embedding -> references chain below, not after it
+    # (on the drama ~19 s of awaits one after another before the script reading).
+    async def prosody_of() -> dict[str, list[float]]:
+        """M12: each line's delivery (pitch, range, level, voicing)."""
+        if not (voiced and not spec.subs_only):  # also measured with emotion_refs off (A/B)
+            return {}
+        pros: ProsodyRes = await cx.local(
+            "audio.prosody", prosody_ops.spans,
+            ProsodyReq(audio_key=vocals16.audio_key,
+                       spans=[(u.start_ms, u.end_ms) for u in voiced]),
+            ProsodyRes,
+        )  # fmt: skip
+        return {u.id: f for u, f in zip(voiced, pros.features, strict=True) if f}
+
+    async def emotion_of() -> tuple[dict[str, tuple[list[float], list[float]]], list[str]]:
+        """M13: each line's emotion (emotion2vec), also measured with emotion_refs off (A/B)."""
+        if not (voiced and not spec.subs_only):
+            return {}, []
+        try:
+            emo: Emotions = await cx.call(
+                "audio.emotion",
+                EmotionReq(items=[(vocals16.audio_key, u.start_ms, u.end_ms) for u in voiced]),
+            )
+        except (RoutingError, ProviderError) as e:
+            log(f"      emotion of the lines skipped: {str(e)[:160]}")
+            return {}, []
+        return {u.id: (v, s) for u, v, s in
+                zip(voiced, emo.vectors, emo.scores, strict=True) if v}, emo.labels  # fmt: skip
+
+    async def voices_of() -> list | None:
+        """Voice hints for the cast sheet (age, gender): weak evidence, the dialogue outranks
+        it."""
+        spans, span_speakers = _voice_spans(voiced, purity)
+        if not spans:
+            return None
+        try:
+            prof: VoiceProfiles = await cx.call(
+                "audio.voice_profile",
+                VoiceProfileReq(audio_key=vocals16.audio_key, spans=spans, speakers=span_speakers),
+            )
+        except (RoutingError, ProviderError) as e:
+            log(f"      voice hints skipped: {str(e)[:200]}")
+            return None
+        return prof.voices
+
+    measures = asyncio.gather(prosody_of(), emotion_of(), voices_of())
+    # Speaker embedding of every line: picks the most typical reference clip per speaker and
+    # gives the QA gate each speaker's centroid.
+    emb: Embeddings = await cx.call(
+        "audio.embed",
+        EmbedReq(audio_key=vocals16.audio_key, spans=[(u.start_ms, u.end_ms) for u in voiced]),
+    )
+    unit_vectors = dict(zip((u.id for u in voiced), emb.vectors, strict=True))
     refs: RefBank = await cx.local(
         "voice.extract_refs",
         refs_ops.extract_refs,
@@ -492,43 +541,11 @@ async def run_job(
         refs = await _retranscribe_refs(
             cx, refs, src_lang, src_lp.joiner, log, keep_alternates=cfg.dub.voice.audition > 1
         )
-    # M12: each line's delivery (pitch, range, level, voicing), from the separated vocals
-    line_prosody: dict[str, list[float]] = {}
-    if voiced and not spec.subs_only:  # also measured with emotion_refs off (A/B)
-        pros: ProsodyRes = await cx.local(
-            "audio.prosody", prosody_ops.spans,
-            ProsodyReq(audio_key=vocals16.audio_key,
-                       spans=[(u.start_ms, u.end_ms) for u in voiced]),
-            ProsodyRes,
-        )  # fmt: skip
-        line_prosody = {u.id: f for u, f in zip(voiced, pros.features, strict=True) if f}
-    # M13: each line's emotion (emotion2vec), also measured with emotion_refs off (A/B)
-    line_emotion: dict[str, tuple[list[float], list[float]]] = {}
-    emotion_labels: list[str] = []
-    if voiced and not spec.subs_only:
-        try:
-            emo: Emotions = await cx.call(
-                "audio.emotion",
-                EmotionReq(items=[(vocals16.audio_key, u.start_ms, u.end_ms) for u in voiced]),
-            )
-            line_emotion = {u.id: (v, s) for u, v, s in
-                            zip(voiced, emo.vectors, emo.scores, strict=True) if v}  # fmt: skip
-            emotion_labels = emo.labels
-        except (RoutingError, ProviderError) as e:
-            log(f"      emotion of the lines skipped: {str(e)[:160]}")
+    line_prosody, (line_emotion, emotion_labels), hint_voices = await measures
+    if hint_voices is not None:
+        diar = diar.model_copy(update={"voices": hint_voices})
     if edits:
         log(f"      {len(edits)} human edits applied")
-    # Voice hints for the cast sheet (age, gender): weak evidence, the dialogue outranks it.
-    spans, span_speakers = _voice_spans(voiced, purity)
-    if spans:
-        try:
-            prof: VoiceProfiles = await cx.call(
-                "audio.voice_profile",
-                VoiceProfileReq(audio_key=vocals16.audio_key, spans=spans, speakers=span_speakers),
-            )
-            diar = diar.model_copy(update={"voices": prof.voices})
-        except (RoutingError, ProviderError) as e:
-            log(f"      voice hints skipped: {str(e)[:200]}")
     if _free_phase_a(cfg):  # 24 GB GPUs: room for the TTS batches of phase B
         # Whisper stays when the accent check (language ID of every take) needs it: freed, it
         # was restored again by the first take
