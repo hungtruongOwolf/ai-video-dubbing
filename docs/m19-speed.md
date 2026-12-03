@@ -537,3 +537,19 @@ What a pod without the volume lacks is the cache. Carrying the text results to t
 back would not help: on another GPU the separation's bits differ, so every key after it does.
 So a run that needs the cache rents with the volume only: a re-render of corrected lines (the
 translation the corrections were made on) and a series (its actors are kept there).
+
+### The owner's ears on the two questions (kits nghe-du-chu, nghe-bo-phim)
+
+**nghe-du-chu**: the 10 takes ChunkFormer failed and PhoWhisper passed, "does it say exactly
+its line?": 7 said right (ChunkFormer's names and numbers, and the three "extra word at the
+start" it heard: "chứ cô...", "giúp cô...", "mặt anh..." are not there), 1 unsure ("Đặc."),
+2 with an extra sound at the start (the Maduro line, "Nhanh lên!"). So ChunkFormer alone would
+be wrong 7 times in 10: PhoWhisper's confirmation stays the verdict. And the owner hears an
+extra sound before 2 of these 10 takes that neither reader flags: a defect of the takes
+(the reference's tail leaking into the start?) to detect on its own.
+
+**nghe-bo-phim**: episode 2's 14 lines that differ, voiced from their own references (A) or
+from the series' (episode 1's, B), rated 1-5 on their own, in random order: A 4.87 (15
+ratings), B 4.75 (16); per line 11 the same, A better on 2, B better on 1 (sign test: nothing);
+the 3 repeats rated identically. The likeness the voice print loses (sim_p50 0.807 -> 0.705)
+is hardly heard: the series references are usable, the feature stays opt-in.
