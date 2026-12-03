@@ -2288,6 +2288,11 @@ def _prefer_take(
     return fuller if new.passed else new.score > cur.score
 
 
+# M19: candidates checked at once beyond those a ranked pick still needs (see _self_refs). On
+# the drama's 952 candidates (self_refs.json): back-checks ~310 / ~420 / ~479 / 697 and the
+# deepest walk 7 / 3 / 2 / 1 rounds with 0 / 2 / 3 / all spare; the voicing waits meanwhile.
+WALK_SPARE = 3
+
 DIAR_STEP = 0.1
 DIAR_FLOOR = 0.7
 DIAR_FINER_MIN_SHARE = 0.03
@@ -3073,9 +3078,13 @@ async def _self_refs(
 
         # gender: every candidate of the round in one call of the voice classifier (a span each).
         # The cast sheet's genders may still be coming (the self-references start beside the
-        # script reading): this is the first step that needs them.
+        # script reading): this is the first step that needs them. M19: measured beside the
+        # ranked walk (12.8 s on the drama, before it); a verdict waits for it.
         cast = genders if isinstance(genders, dict) else await genders
-        if any(cast.get(r.speaker) in selfref_ops.GENDERS for r in clips):
+
+        async def gender_of() -> None:
+            if not any(cast.get(r.speaker) in selfref_ops.GENDERS for r in clips):
+                return
             try:
                 whole: JoinRes = await cx.local(
                     "audio.join", selfref_ops.join,
@@ -3093,6 +3102,8 @@ async def _self_refs(
             except (RoutingError, ProviderError) as e:
                 unchecked_once("gender not checked", e)
 
+        gendered = asyncio.create_task(gender_of())
+
         def verdict(jk: tuple[int, int]) -> list[str]:
             spk = clips[jk[0]].speaker
             return selfref_ops.check(
@@ -3101,6 +3112,7 @@ async def _self_refs(
             )  # fmt: skip
 
         if not ranked:
+            await gendered
             for jk in order:
                 voiced[jk].failed = verdict(jk)
             return
@@ -3114,6 +3126,7 @@ async def _self_refs(
         async def full(jk: tuple[int, int]) -> bool:
             if jk in rest_of:
                 await rest_of.pop(jk)()
+            await gendered
             checked.add(jk)
             voiced[jk].failed = verdict(jk)
             return not voiced[jk].failed
@@ -3125,15 +3138,20 @@ async def _self_refs(
                 return score(voiced[jk]) or 0.0
 
             todo = sorted(jks, key=lambda jk: (-key(jk), jk[1]))
-            passed: list[tuple[int, int]] = []
+            keep = vc.self_ref_keep
+            passed: list[tuple[int, int]] = []  # in rank order
             i = 0
             while i < len(todo):
-                if len(passed) >= vc.self_ref_keep:
-                    if key(todo[i]) != key(passed[-1]):
+                if len(passed) >= keep:
+                    if key(todo[i]) != key(passed[keep - 1]):  # past the last one kept
                         break
                     wave = todo[i : i + 1]
                 else:
-                    wave = todo[i : i + vc.self_ref_keep - len(passed)]
+                    # M19: WALK_SPARE more than still needed at once: fewer rounds one after
+                    # another (on the drama's candidates the deepest walk is 7 rounds with none
+                    # spare, 2 with 3; the walk took 75 s with none). A candidate checked past
+                    # the picks changes none of them.
+                    wave = todo[i : i + keep - len(passed) + WALK_SPARE]
                 oks = await asyncio.gather(*(full(jk) for jk in wave))
                 passed += [jk for jk, ok in zip(wave, oks, strict=True) if ok]
                 i += len(wave)
@@ -3155,6 +3173,7 @@ async def _self_refs(
                 await walk(of(lab), lambda c: c.p_emotion)
 
         await asyncio.gather(*(clip_walk(j) for j in sorted({j for j, _ in order})))
+        await gendered
         for jk in order:
             if jk not in checked:
                 voiced[jk].failed = verdict(jk) or ["unranked"]
