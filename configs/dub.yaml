@@ -164,6 +164,10 @@ throughput:
   # queued only lengthened the queues of the single-runner workers. The code before M10 took
   # 87.8 s on the same lines with far fewer back-checks to compute (cached).
   units_in_flight: 24
+  # M19: with several voices on the mix (a first diarizer count, a few seconds) the source is
+  # transcribed turn by turn only, not also as a whole file (that pass, 96 s of the ASR worker
+  # on the drama, served only its language: found by Whisper's detection alone now)
+  voices_first: true
   # M19: the job's files and results on the pod's container disk, what outlives the pod copied
   # to the network volume after the job. On the volume a result took 29 ms to store (p95 50 ms)
   # and 3-14 ms to look up, 30x the container disk, ~15 000 times a job on its event loop.

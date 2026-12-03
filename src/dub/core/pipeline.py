@@ -291,17 +291,33 @@ async def run_job(
         "media.decode", media_ops.decode, DecodeReq(src_key=spec.audio_key), MediaInfo
     )
     stage("[2/7] separating speech from background + transcribing (in parallel)")
-    stems, words = await asyncio.gather(
-        cx.call("audio.separate", SeparateReq(audio_key=media.a48k_key)),
-        cx.call(
-            "asr.transcribe",
-            TranscribeReq(
-                audio_key=media.a16k_key, lang=spec.src_lang, replay_key=spec.transcript_key
-            ),
-        ),
+    separating = asyncio.create_task(
+        cx.call("audio.separate", SeparateReq(audio_key=media.a48k_key))
     )
-    stems: Stems
-    words: WordTimeline
+    whole = TranscribeReq(
+        audio_key=media.a16k_key, lang=spec.src_lang, replay_key=spec.transcript_key
+    )
+    # M19: with several speakers the source is transcribed again turn by turn (stage 3) and the
+    # whole-file pass serves only its language: on the 38-minute drama 96 s of the ASR worker,
+    # the longest part of this stage. A first count of the voices on the mix (the diarizer, a
+    # few seconds) decides: several, and only the language is found now (Whisper's detection,
+    # the same VAD and first 30 s as the whole pass); one, and the whole pass runs as before.
+    # A wrong count costs time only: the turns' count on the separated voices decides below.
+    guess = await _voices_on_the_mix(cx, media, spec) if cfg.dub.throughput.voices_first else None
+    whole_skipped = guess is not None and guess > 1
+    if whole_skipped:
+        lang = spec.src_lang
+        if lang in ("", "auto"):
+            found: WordTimeline = await cx.call(
+                "asr.transcribe",
+                TranscribeReq(audio_key=media.a16k_key, lang="auto", detect_only=True),
+            )
+            lang = found.lang
+        words: WordTimeline = WordTimeline(lang=lang, words=[])
+        log(f"      {guess} voices on the mix: the turns will be transcribed, not the whole file")
+    else:
+        words = await cx.call("asr.transcribe", whole)
+    stems: Stems = await separating
     if cfg.dub.mix.rebalance_stems:
         stems = await cx.local(
             "audio.rebalance",
@@ -326,6 +342,8 @@ async def run_job(
             replay_key=spec.transcript_key,
         ),
     )
+    if whole_skipped and not (len(diar.speakers) > 1 and not spec.transcript_key):
+        words = await cx.call("asr.transcribe", whole)  # one voice after all: the whole file
     if len(diar.speakers) > 1 and not spec.transcript_key:
         # Several speakers: transcribe again turn by turn. A whole-file pass merges words
         # across turns ("...keep my promises dad" took the next speaker's "Dad,") and the
@@ -3236,6 +3254,20 @@ async def _self_refs(
         log(f"      references in a line's emotion: {len(by_emotion)} (clip, emotion) "
             f"{dict(per)}")  # fmt: skip
     return SelfRefs(by_key, rows, by_emotion)
+
+
+async def _voices_on_the_mix(cx: Ctx, media: MediaInfo, spec: JobSpec) -> int | None:
+    """How many voices the diarizer finds on the mix (before separation), for the plan of the
+    source ASR; None when it cannot tell (a replayed transcript is the whole pass)."""
+    if spec.transcript_key:
+        return None
+    if spec.speakers_hint:
+        return spec.speakers_hint
+    try:
+        d: Diarization = await cx.call("audio.diarize", DiarizeReq(audio_key=media.a16k_key))
+    except (RoutingError, ProviderError):
+        return None
+    return len(d.speakers)
 
 
 def _self_ref_metrics(sr: SelfRefs) -> dict[str, Any]:
