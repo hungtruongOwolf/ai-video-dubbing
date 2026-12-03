@@ -17,11 +17,17 @@ Manifest params:
     cache_dir: download the weights there (a candidate: the pod's container disk, outside the
         network volume's quota; downloaded again on each new pod)
     num_step: diffusion steps (16 since 2026-12-02: heard as good as 32 by the owner, twice as fast)
+    flashinfer: OmniVoice's FlashInfer path (M19: 64 drama lines 21.2 s -> 5.9 s on the RTX PRO
+        4500, the same CER / likeness / p(vi) within noise). It samples a whole batch at once,
+        so a line no longer sounds the same whatever it is batched with (each call is cached
+        on its own all the same).
 """
 
 from __future__ import annotations
 
 import inspect
+import os
+import sys
 import threading
 from typing import Any
 
@@ -82,6 +88,12 @@ class OmniVoiceTTS:
         from omnivoice import OmniVoice
 
         p = ctx.params
+        if p.get("flashinfer"):
+            # FlashInfer takes the CUDA version from $CUDA_HOME/bin/nvcc before torch's: the pod
+            # image's nvcc is 12.8, and on sm_120 it then refuses to run ("SM 12.x requires CUDA
+            # >= 12.9"). Its prebuilt kernels (flashinfer-jit-cache) need no nvcc, and torch is
+            # built for 12.9 (pod/envs/tts.txt): it falls back to torch.version.cuda.
+            os.environ["CUDA_HOME"] = os.path.join(sys.prefix, "no-nvcc")
         kwargs: dict[str, Any] = {"device_map": "cuda:0", "dtype": torch.float16}
         if p.get("revision"):
             kwargs["revision"] = p["revision"]
@@ -92,6 +104,10 @@ class OmniVoiceTTS:
             model = snapshot_download(model, revision=kwargs.pop("revision", None),
                                       cache_dir=p["cache_dir"])  # fmt: skip
         self.model = OmniVoice.from_pretrained(model, **kwargs)
+        if p.get("flashinfer"):
+            from omnivoice.models.omnivoice_flashinfer import apply_flashinfer
+
+            apply_flashinfer(self.model)
         self.accepts = set(inspect.signature(self.model.generate).parameters)
         _install_sampler()
         # One tiny generation so CUDA kernels are compiled and cached now, not on the first

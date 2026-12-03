@@ -1,7 +1,17 @@
-# OmniVoice: zero-shot voice cloning with exact duration. torch 2.8 is what OmniVoice pins.
-omnivoice==0.2.1
-torch==2.8.0
-torchaudio==2.8.0
+# OmniVoice: zero-shot voice cloning with exact duration.
+# M19 (2026-12-03): the FlashInfer path (master 28bc088; PyPI 0.2.1 has none): 64 drama lines
+# 21.2 s -> 5.9 s on the RTX PRO 4500 Blackwell, the same CER / likeness / p(vi) within noise
+# (experiments/tts_flashinfer*). On sm_120 FlashInfer needs CUDA 12.9: torch for 12.9 and its
+# prebuilt kernels (no nvcc needed; providers/tts_omnivoice.py keeps it off the image's 12.8).
+#uv: UV_NO_SOURCES=1
+#uv: UV_INDEX_STRATEGY=unsafe-best-match
+--extra-index-url https://download.pytorch.org/whl/cu129
+--extra-index-url https://flashinfer.ai/whl/cu129/
+omnivoice @ git+https://github.com/k2-fsa/OmniVoice@28bc0889d92110491d726a9c79f26a895db5a074
+torch==2.8.0+cu129
+torchaudio==2.8.0+cu129
+flashinfer-python==0.6.15.post1
+flashinfer-jit-cache==0.6.15.post1+cu129
 soundfile
 # Pinned (2026-12-02): unpinned, a reinstall took transformers 5.25, whose embeddings renamed
 # past_key_values_length (5.24) and broke SaT (wtpsplit 2.2.2) without a word: text.boundaries

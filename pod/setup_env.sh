@@ -18,6 +18,12 @@ export UV_CACHE_DIR=${DUB_UV_CACHE:-$ROOT/uv-cache} UV_PYTHON_INSTALL_DIR=$ROOT/
 export UV_LINK_MODE=symlink
 export PATH=$ROOT/bin:$PATH
 LAYOUT=symlink-v1  # part of the stamp: venvs from another layout are rebuilt
+# uv settings one env's requirements need, as lines "#uv: VAR=value" in its file (comments to
+# uv itself); e.g. tts: UV_NO_SOURCES (OmniVoice's own pyproject sends torch to the CUDA 12.8
+# index) and UV_INDEX_STRATEGY (the PyTorch index's old `packaging` hid PyPI's).
+while IFS= read -r setting; do
+  export "${setting#\#uv: }"
+done < <(grep '^#uv: [A-Z_]*=' "$REQ" || true)
 
 STAMP="$( (cat "$REQ" "$REPO/pyproject.toml"; echo "$LAYOUT") | sha256sum | cut -c1-16)"
 if [ -f "$VENV/.dub-stamp" ] && [ "$(cat "$VENV/.dub-stamp")" = "$STAMP" ]; then
