@@ -60,7 +60,8 @@ def test_flashinfer_param_reloads_the_model(cfg, tmp_path, monkeypatch):
     req = SynthReq(unit_id="u1", text="xin chào", lang="vi", speaker="S1", seed=0)
 
     def ctx(**params):
-        return RunCtx(cas=ws.cas, manifest=m, params={**m.params, **params},
+        # the plain model unless a call asks for FlashInfer, whatever the manifest's default
+        return RunCtx(cas=ws.cas, manifest=m, params={**m.params, "flashinfer": False, **params},
                       prompts_dir=cfg.prompts_dir, log=lambda _: None)  # fmt: skip
 
     tts.run_batch("tts.synthesize", [req], ctx())  # the worker's preload: manifest params
