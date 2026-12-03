@@ -238,6 +238,9 @@ NET_RETRY_S = (2, 5, 10, 20, 30, 60, 60, 60, 60, 60, 60, 60, 60, None)
 _NET_ERRORS = (urllib.error.URLError, TimeoutError, ConnectionError, OSError)
 
 
+DOWNLOAD_TRIES = 3
+
+
 class Dubd:
     """Client for dubd on the pod."""
 
@@ -380,12 +383,24 @@ class Dubd:
         """All small result files of a job in one round trip."""
         return self._json("GET", f"/jobs/{job_id}/bundle")["files"]
 
-    def download(self, path_on_server: str, dest: Path) -> Path:
+    def download(self, path_on_server: str, dest: Path, tries: int = DOWNLOAD_TRIES) -> Path:
+        """The file, fetched again from the start when the connection drops or stalls (M19: a
+        read through the pod's proxy timed out once and failed a whole eval)."""
+        import http.client
+
         req = urllib.request.Request(f"{self.url}{path_on_server}", headers=self.headers)
         tmp = dest.with_suffix(dest.suffix + ".part")
-        with urllib.request.urlopen(req, timeout=600) as resp, open(tmp, "wb") as out:
-            while block := resp.read(1 << 20):
-                out.write(block)
+        for attempt in range(1, tries + 1):
+            try:
+                with urllib.request.urlopen(req, timeout=600) as resp, open(tmp, "wb") as out:
+                    while block := resp.read(1 << 20):
+                        out.write(block)
+                break
+            except (TimeoutError, ConnectionError, urllib.error.URLError,
+                    http.client.IncompleteRead) as e:  # fmt: skip
+                if attempt == tries:
+                    raise RemoteError(f"download of {path_on_server} failed: {e}") from e
+                time.sleep(2 * attempt)
         os.replace(tmp, dest)
         return dest
 

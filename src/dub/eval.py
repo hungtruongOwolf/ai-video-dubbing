@@ -177,14 +177,30 @@ def run_eval(
     """Dub every case (run_case(case, excerpt) -> its job dir), then save or compare."""
     root = ws.root / "eval"
     files = {c.name: excerpt(c, root, log) for c in cases}
+    failed: dict[str, str] = {}
+
+    def one(c: Case) -> Path | None:
+        """A case that fails is reported and the others are still measured (M19: one dropped
+        download hid the results of seven finished cases)."""
+        try:
+            return run_case(c, files[c.name])
+        except Exception as e:  # noqa: BLE001 - reported below, the eval goes on
+            failed[c.name] = f"{type(e).__name__}: {e}"
+            return None
+
     with ThreadPoolExecutor(max(1, parallel)) as ex:
-        dirs = dict(zip(files, ex.map(lambda c: run_case(c, files[c.name]), cases), strict=True))
+        dirs = dict(zip(files, ex.map(one, cases), strict=True))
+    for name, why in failed.items():
+        log(f"[eval] {name} FAILED: {why[:300]}")
     lang = {c.name: c.to for c in cases}
-    now = {name: measure(d, cfg, lang[name]) for name, d in dirs.items()}
+    now = {name: measure(d, cfg, lang[name]) for name, d in dirs.items() if d is not None}
     stamp = time.strftime("%Y-%m-%d %H:%M")
     (root / "last.json").write_text(json.dumps({"at": stamp, "cases": now}, indent=1),
                                     encoding="utf-8")  # fmt: skip
     base_path = root / "baseline.json"
+    if save and failed:
+        log("[eval] baseline NOT saved: a case failed")
+        return 1
     if save:
         base_path.write_text(json.dumps({"at": stamp, "cases": now}, indent=1), encoding="utf-8")
         log(f"[eval] baseline saved ({len(now)} cases): {base_path}")
@@ -197,9 +213,12 @@ def run_eval(
     base = json.loads(base_path.read_text(encoding="utf-8"))
     rows, bad = compare(base["cases"], now, checks)
     _print_table(rows, log)
-    log(f"[eval] baseline of {base.get('at')}: "
-        + ("PASS" if not bad else f"FAIL ({bad} measures worse than their tolerance)"))  # fmt: skip
-    return 1 if bad else 0
+    verdict = "PASS" if not bad else f"FAIL ({bad} measures worse than their tolerance)"
+    if failed:
+        verdict = f"FAIL ({len(failed)} case(s) did not finish: {', '.join(failed)})" + (
+            f"; {bad} measures worse" if bad else "")  # fmt: skip
+    log(f"[eval] baseline of {base.get('at')}: {verdict}")
+    return 1 if bad or failed else 0
 
 
 def _print_table(rows: list[tuple], log: Callable[[str], None]) -> None:
