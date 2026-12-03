@@ -93,6 +93,11 @@ def excerpt(case: Case, root: Path, log: Callable[[str], None] = print) -> Path:
     """The case cut to its excerpt (made once: the same file, the same cache keys)."""
     root.mkdir(parents=True, exist_ok=True)
     if case.commons:
+        # its excerpt cut before: no need to ask Commons again (2026-12-04: the laptop's
+        # connection to Wikimedia was reset and the whole eval stopped before its first job)
+        cut = root / f"{case.name}.{int(case.start)}-{int(case.seconds)}.mka"
+        if cut.exists():
+            return cut
         url, ext = _commons_url(case.commons)
         full = root / f"{case.name}.full{ext}"
         if not full.exists():

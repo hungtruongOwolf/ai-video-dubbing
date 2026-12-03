@@ -68,3 +68,15 @@ def test_a_download_that_drops_is_fetched_again(tmp_path, monkeypatch):
     monkeypatch.setattr(remote.urllib.request, "urlopen", down)
     with pytest.raises(remote.RemoteError, match="download of /cas/x.m4a failed"):
         d.download("/cas/x.m4a", tmp_path / "again.m4a")
+
+
+def test_an_excerpt_cut_before_needs_no_network(tmp_path, monkeypatch):
+    from dub import eval as ev
+
+    def offline(_title):
+        raise OSError("no network")
+
+    monkeypatch.setattr(ev, "_commons_url", offline)
+    case = ev.Case(name="en-address", commons="x.ogv", to="vi", start=0, seconds=120)
+    (tmp_path / "en-address.0-120.mka").write_bytes(b"x")
+    assert ev.excerpt(case, tmp_path) == tmp_path / "en-address.0-120.mka"

@@ -42,12 +42,13 @@ fi
 
 # 3. code at the exact commit the laptop asked for
 REPO_URL=${DUB_REPO:-https://github.com/hungtruongOwolf/ai-video-dubbing.git}
-if [ -d "$ROOT/repo/.git" ]; then
-  git -C "$ROOT/repo" fetch --quiet origin || fail "git fetch"
-else
-  git clone --quiet "$REPO_URL" "$ROOT/repo" || fail "git clone"
+# M19: only the commit asked for (a full clone is ~330 MB of history; a pod with its software on
+# its own disk clones at every boot)
+if [ ! -d "$ROOT/repo/.git" ]; then
+  git init --quiet "$ROOT/repo" && git -C "$ROOT/repo" remote add origin "$REPO_URL"     || fail "git init"
 fi
-git -C "$ROOT/repo" checkout --quiet --force "${DUB_REF:-origin/main}" || fail "git checkout ${DUB_REF:-}"
+git -C "$ROOT/repo" fetch --quiet --depth 1 origin "${DUB_REF:-main}" || fail "git fetch"
+git -C "$ROOT/repo" checkout --quiet --force FETCH_HEAD || fail "git checkout ${DUB_REF:-}"
 # The pod's start command fetched this script at the ref the pod was created with; go on with
 # the copy of the commit just checked out, so bootstrap changes reach running pods too.
 if [ -z "${DUB_BOOTSTRAP_FROM_REPO:-}" ]; then
