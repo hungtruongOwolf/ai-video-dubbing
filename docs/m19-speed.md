@@ -616,3 +616,11 @@ back-check and the stray cut, so not a clean A/B): QA failures 6 -> 7, sim_p50 0
 - The separation worker died once (native crash, no traceback) on the first job after a
   series episode on the same pod, while that episode's audio was being copied to the nearly
   full volume; not reproduced by two fresh runs in a row on one pod. Open.
+
+**`software_on_volume: false`, measured** (ec64f72, the account's pod.local.yaml now has it):
+a pod in EU-RO-1 with the volume, its software installed on its own disk at boot, the
+workspace a link to the volume: ready after **574 s** with a full clone of the repository,
+**305 s** once the boot fetches only the commit it runs (2 s, 4 MB instead of ~330 MB of
+history); a boot from the volume took 597 s the same night. The eval on it: PASS in 53 s,
+every result found in the volume's cache through the link. The volume's old software (uv
+cache 47 GB, envs 18, models 17) is no longer read; deleting it is the owner's call.
