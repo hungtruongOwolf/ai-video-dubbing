@@ -19,9 +19,10 @@ params:
   # CER 0.014 / 0.013, likeness 0.791 / 0.790 (experiments/tts_ab.py omni vs omni_nocache)
   llm_cache: false
   # M19: FlashInfer (pod/envs/tts.txt): 64 drama lines 21.2 s -> 5.9 s, CER 0.014 / 0.019,
-  # likeness 0.799 / 0.801, p(vi) 0.871 / 0.871 (experiments/tts_flashinfer*). Off until the
-  # owner has heard it (kit nghe-flashinfer); on for a run: --param omnivoice.flashinfer=true
-  flashinfer: false
+  # likeness 0.799 / 0.801, p(vi) 0.871 / 0.871 (experiments/tts_flashinfer*). The owner's
+  # blind kit nghe-flashinfer (16 lines, 1-5 each): plain 4.94, FlashInfer 4.94; per line 1
+  # better, 1 worse, 14 the same; repeats 0.00 apart. In the drama's job: voicing 462 -> 282 s.
+  flashinfer: true
 caps:
   langs: "*"
   duration_control: exact

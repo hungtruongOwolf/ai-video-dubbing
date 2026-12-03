@@ -359,3 +359,13 @@ cut_off 3 (before 1-2) and sim_p50 0.521 (0.553-0.562), zh-cartoon cer_p95 0.333
 a short case; before 0.111-0.133), ja-conversation cut_off 2 (before 1). The baseline is moved
 to this run (the old one kept as baseline_889546f.json); dubd's thread count is fixed in
 bootstrap.sh, so the cache stays valid from here.
+
+### FlashInfer on (the owner's ears)
+
+Kit nghe-flashinfer, blind, 16 lines of the drama rated 1-5 each, 3 heard twice: OmniVoice
+4.94 (17 ratings), OmniVoice + FlashInfer 4.94 (18); per line FlashInfer better on 1, worse on
+1, the same on 14 (sign test p = 1.0); the repeats 0.00 apart. With the measures equal too
+(CER, likeness, p(vi)), `omnivoice.flashinfer` is on by default: TTS 3.6x faster alone, the
+drama's voicing 462 -> 282 s in a job. Its call keys differ from the plain model's (a param):
+every take is voiced again once. Measured on the RTX PRO 4500 (sm_120) only; the pods' other
+GPUs (RTX 4090 / L4, sm_89) are not tried yet.
