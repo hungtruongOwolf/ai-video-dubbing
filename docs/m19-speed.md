@@ -624,3 +624,7 @@ workspace a link to the volume: ready after **574 s** with a full clone of the r
 history); a boot from the volume took 597 s the same night. The eval on it: PASS in 53 s,
 every result found in the volume's cache through the link. The volume's old software (uv
 cache 47 GB, envs 18, models 17) is no longer read; deleting it is the owner's call.
+
+**32 LLM calls in flight** (16 before, 864053a): one fresh drama run: the translation's window
+102 -> 75 s, no usage-limit error; the run took 611 s only because its separation ran while
+the workers were still loading (185 s against 64): ~490 s without it.
