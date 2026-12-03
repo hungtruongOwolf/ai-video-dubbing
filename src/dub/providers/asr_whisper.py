@@ -33,6 +33,9 @@ from dub.core.config import ProviderManifest
 from dub.core.provider_api import ProviderError, RunCtx
 from dub.ops.audio_io import read_wav
 
+# one dubbed clip heard (target language): every take, or (M19) a take the fast reader failed
+CHECK_OPS = ("asr.backcheck", "asr.confirm")
+
 # One model object per (weights, device, precision) in a worker process: providers that use
 # the same weights (whisper_large_v3 and the punctuation donor of phowhisper_punct) share it
 # instead of holding two copies on the GPU. The worker runs one call at a time, so sharing is
@@ -106,9 +109,9 @@ class FasterWhisperASR:
             self.model.model.load_model()
 
     def run(self, op: str, req: TranscribeReq, ctx: RunCtx) -> WordTimeline:
-        if op not in ("asr.transcribe", "asr.backcheck"):
+        if op not in ("asr.transcribe", *CHECK_OPS):
             raise ProviderError(f"{self.manifest.id} does not implement {op}", kind="unsupported")
-        if op == "asr.backcheck" and not req.clips and not req.detect_only:
+        if op in CHECK_OPS and not req.clips and not req.detect_only:
             # A back-check takes the batched path even alone: alone it got VAD and the
             # temperature fallback, batched neither, so a take's QA depended on what else was
             # queued (35 of the drama's 85 back-check runs were alone; M10 review).
@@ -229,7 +232,7 @@ class FasterWhisperASR:
             self.model.model.load_model()
 
     def run_batch(self, op: str, reqs: list[TranscribeReq], ctx: RunCtx) -> list[WordTimeline]:
-        if op != "asr.backcheck":
+        if op not in CHECK_OPS:
             return [self.run(op, r, ctx) for r in reqs]
         self._ready(ctx)
         import numpy as np

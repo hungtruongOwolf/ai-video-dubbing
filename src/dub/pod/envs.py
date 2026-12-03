@@ -9,6 +9,7 @@ process, so their models share one Python environment and one GPU lock:
     tts2 VieNeu-TTS (its transformers pin differs)            pod/envs/tts2.txt
     emo  emotion2vec+ through FunASR (M13)                    pod/envs/emo.txt
     f5   F5-TTS Vietnamese (a candidate TTS)                  pod/envs/f5.txt
+    ctc  ChunkFormer-CTC (the Vietnamese back-check, M19)     pod/envs/ctc.txt
 
 Installing is `pod/setup_env.sh <env>`: a uv venv under /workspace/dub/envs/<env> whose files are
 symlinks into the shared uv cache on the volume (one copy of torch for every env), skipped when
@@ -44,7 +45,7 @@ WATCH_EVERY_S = 5.0
 # Workers in the order they were added: each keeps its port when another one is added (asr
 # 7101, sep 7102, tts 7103, tts2 7104, backcheck 7105, speaker 7106, emo 7107, f5 7108). Workers not
 # listed come after, sorted.
-PORT_ORDER = ["asr", "sep", "tts", "tts2", "backcheck", "speaker", "emo", "f5"]
+PORT_ORDER = ["asr", "sep", "tts", "tts2", "backcheck", "speaker", "emo", "f5", "ctc"]
 CANDIDATE_ROOT = Path("/root/dub-candidates")  # the container disk: gone with the pod
 TTS_WORKERS = ("tts", "tts2", "f5")  # the voicing engines: GPU 0 of a pod with several
 

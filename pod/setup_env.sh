@@ -43,6 +43,13 @@ uv venv --quiet --python 3.12 "$VENV"
 # bytecode compiled now, in parallel: otherwise the first import of torch in a worker writes
 # thousands of .pyc files to the network volume one by one (minutes)
 uv pip install --compile-bytecode --python "$VENV/bin/python" -r "$REQ"
+# packages installed without their declared dependencies, as lines "#nodeps: pkg==version"
+# (ctc: chunkformer declares deepspeed, a source build, and an unpinned torchaudio)
+NODEPS=$(grep '^#nodeps: ' "$REQ" | sed 's/^#nodeps: //' || true)
+if [ -n "$NODEPS" ]; then
+  # shellcheck disable=SC2086
+  uv pip install --compile-bytecode --no-deps --python "$VENV/bin/python" $NODEPS
+fi
 uv pip install --quiet --python "$VENV/bin/python" -e "$REPO"
 echo "$STAMP" > "$VENV/.dub-stamp"
 echo "[$NAME] done"

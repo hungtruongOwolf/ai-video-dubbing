@@ -848,11 +848,18 @@ async def run_job(
         # The three checks are independent: run them at the same time (awaited one by one they
         # took p50 7.1 s per take on the drama for under 0.5 s of model work).
         async def backcheck() -> WordTimeline:
-            return await cx.call(
-                "asr.backcheck",
-                TranscribeReq(audio_key=clip16.audio_key, lang=spec.tgt_lang, expected_text=text),
-                subject=u.id,
-            )
+            def fails(tl: WordTimeline) -> bool:  # the text checks of qa_ops.judge
+                heard = qa_ops.plausible(tl.words, clip16.dur_ms, text, tgt_lp.speech_unit,
+                                         tgt_lp.joiner)  # fmt: skip
+                return not qa_ops.judge(
+                    text, heard, tgt_lp.joiner, None, None, None, limits, dur_ms=clip16.dur_ms,
+                    particles=tgt_lp.final_particles, lang=base_lang(spec.tgt_lang),
+                ).passed  # fmt: skip
+
+            return await _back_check(
+                cx, TranscribeReq(audio_key=clip16.audio_key, lang=spec.tgt_lang,
+                                  expected_text=text), u.id, fails,
+            )  # fmt: skip
 
         async def embed() -> list[float] | None:
             if not (ref and ref.centroid):
@@ -2873,11 +2880,11 @@ async def _audition_voices(
                 AudioRes, subject=subject,
             )  # fmt: skip
             try:
-                chk: WordTimeline = await cx.call(
-                    "asr.backcheck",
-                    TranscribeReq(audio_key=clip16.audio_key, lang=lang, expected_text=text),
-                    subject=subject,
-                )
+                chk = await _back_check(
+                    cx, TranscribeReq(audio_key=clip16.audio_key, lang=lang, expected_text=text),
+                    subject, lambda tl: cer(text, join_words(tl.words, lp.joiner))
+                    > cx.cfg.dub.qa.cer_max,
+                )  # fmt: skip
                 err = cer(text, join_words(chk.words, lp.joiner))
             except (RoutingError, ProviderError):
                 pass
@@ -3001,11 +3008,14 @@ async def _self_refs(
         )  # fmt: skip
 
         async def heard() -> WordTimeline:
-            return await cx.call(
-                "asr.backcheck",
-                TranscribeReq(audio_key=c16.audio_key, lang=lang, expected_text=text),
-                subject=subject,
-            )
+            def fails(tl: WordTimeline) -> bool:  # the words check of selfref_ops.check
+                words = qa_ops.plausible(tl.words, c16.dur_ms, text, lp.speech_unit, lp.joiner)
+                return cer(text, join_words(words, lp.joiner), tgt) > vc.self_ref_cer_max
+
+            return await _back_check(
+                cx, TranscribeReq(audio_key=c16.audio_key, lang=lang, expected_text=text),
+                subject, fails,
+            )  # fmt: skip
 
         async def vec() -> list[float] | None:
             if not cents:
@@ -3375,6 +3385,24 @@ async def _self_refs(
         log(f"      references in a line's emotion: {len(by_emotion)} (clip, emotion) "
             f"{dict(per)}")  # fmt: skip
     return SelfRefs(by_key, rows, by_emotion)
+
+
+async def _back_check(
+    cx: Ctx, req: TranscribeReq, subject: str, fails: Callable[[WordTimeline], bool]
+) -> WordTimeline:
+    """A dubbed clip heard, to check that it says its text. M19: the language's first reader
+    may be a fast one without a language model (ChunkFormer-CTC for Vietnamese,
+    dub.providers.asr_ctc), which fails some clips heard right (names, numbers); what it
+    `fails` is heard again by asr.confirm (PhoWhisper), whose words stand. A language without
+    an asr.confirm chain keeps its one reader."""
+    first: WordTimeline = await cx.call("asr.backcheck", req, subject=subject)
+    if not fails(first):
+        return first
+    try:
+        cx.router.route("asr.confirm", dict(cx.facts))
+    except RoutingError:
+        return first
+    return await cx.call("asr.confirm", req, subject=subject)
 
 
 _SERIES_LOCK = threading.Lock()  # dubd runs several episodes at once: one writer at a time

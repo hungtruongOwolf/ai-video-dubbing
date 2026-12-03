@@ -33,7 +33,10 @@ chains:
   # sentence F1 0.687 -> 0.779 on 8 videos (7 better, 1 worse). E6 (M4): Whisper alone
   # invents sentences on hard audio, so its words are never used.
   asr.transcribe: [phowhisper_punct, phowhisper_large_ct2, whisper_large_v3]
-  asr.backcheck: [phowhisper_large_ct2, whisper_large_v3]   # words only, batched (M5)
+  # M19: every take heard by ChunkFormer-CTC (10 ms a take against PhoWhisper's 112); what it
+  # fails is heard again by PhoWhisper, whose verdict stands (dub.providers.asr_ctc)
+  asr.backcheck: [chunkformer_vi, phowhisper_large_ct2, whisper_large_v3]   # words, batched
+  asr.confirm: [phowhisper_large_ct2, whisper_large_v3]
   tts.synthesize: [omnivoice]                                # E1 (M4): kept over VieNeu-TTS (voice similarity, rate)
 # Voice calibration: the silence a TTS adds inside the requested length (per voice).
 calibration:

@@ -1,0 +1,20 @@
+# Vietnamese back-check (M19): ChunkFormer-CTC-large-vie, a 110M CTC model (khanhld; ICASSP
+# 2025; VIVOS WER 4.18, Common Voice 6.66 on its card, PhoWhisper-large 4.67 / 8.14). On the
+# eval's 191 takes: 10 ms a take against PhoWhisper's 112, CER mean 0.054 against 0.027; every
+# take it passed PhoWhisper passed too, so what it fails goes to asr.confirm (PhoWhisper) and
+# the verdicts stay PhoWhisper's (experiments/backcheck_ctc.py).
+id: chunkformer_vi
+op: [asr.backcheck]
+runtime: http
+env: ctc
+impl: dub.providers.asr_ctc:ChunkFormerCTC
+impl_version: "1"
+libs: [chunkformer, torch, torchaudio]
+weights: {hf: khanhld/chunkformer-ctc-large-vie, revision: 311fc03558a895dc2b32957f2fb4236c7fb1455b}
+params:
+  model: khanhld/chunkformer-ctc-large-vie
+  revision: 311fc03558a895dc2b32957f2fb4236c7fb1455b
+caps: {langs: [vi]}
+limits: {max_concurrency: 64, max_batch: 32}
+license: CC-BY-NC-4.0 (model), CC-BY-4.0 (code)
+description: Vietnamese speech-to-text with CTC (no language model), word times at 80 ms.

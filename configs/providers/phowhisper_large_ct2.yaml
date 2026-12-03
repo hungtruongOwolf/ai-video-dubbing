@@ -1,7 +1,7 @@
 # Vietnamese speech-to-text: PhoWhisper-large (VinAI) converted to CTranslate2.
 # Whisper large-v3 alone has a WER of ~40% on Vietnamese Common Voice; PhoWhisper is far better.
 id: phowhisper_large_ct2
-op: [asr.transcribe, asr.backcheck]
+op: [asr.transcribe, asr.backcheck, asr.confirm]
 runtime: http
 env: asr
 worker: backcheck      # M10: its own process: back-checks no longer queue behind Whisper (language ID, source)

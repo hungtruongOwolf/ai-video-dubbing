@@ -104,7 +104,7 @@ def _distance(a: Any, b: Any) -> float:
 # The order in which a job first calls the ops (phase A, then voicing).
 OP_FIRST_USE = [
     "audio.separate", "asr.transcribe", "audio.diarize", "audio.embed", "audio.voice_profile",
-    "text.boundaries", "asr.backcheck", "tts.synthesize",
+    "text.boundaries", "asr.backcheck", "asr.confirm", "tts.synthesize",
 ]  # fmt: skip
 
 

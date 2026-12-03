@@ -927,6 +927,8 @@ OPS: dict[str, tuple[type[BaseModel], type[BaseModel]]] = {
     "audio.separate": (SeparateReq, Stems),
     "asr.transcribe": (TranscribeReq, WordTimeline),
     "asr.backcheck": (TranscribeReq, WordTimeline),
+    # M19: a take the fast back-check failed, heard again by a reader with a language model
+    "asr.confirm": (TranscribeReq, WordTimeline),
     "text.boundaries": (BoundaryReq, Boundaries),
     "text.speakers": (SpeakersReq, Attribution),
     "audio.diarize": (DiarizeReq, Diarization),

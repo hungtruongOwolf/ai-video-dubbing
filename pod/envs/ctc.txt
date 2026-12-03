@@ -1,0 +1,19 @@
+# ChunkFormer-CTC-large-vie: the Vietnamese back-check (M19, dub.providers.asr_ctc). torch
+# 2.8 from the shared uv cache. chunkformer itself goes in without its declared dependencies
+# (deepspeed, a source build; an unpinned torchaudio that could replace torch): its import
+# needs only the packages below (read 2026-12-03, chunkformer 1.2.2).
+#uv: UV_INDEX_STRATEGY=unsafe-best-match
+#nodeps: chunkformer==1.2.2
+--extra-index-url https://download.pytorch.org/whl/cu128
+torch==2.8.0
+torchaudio==2.8.0
+transformers==5.25.0
+huggingface_hub
+pydub
+jiwer
+pandas
+colorama
+tqdm
+pyyaml
+numpy
+soundfile

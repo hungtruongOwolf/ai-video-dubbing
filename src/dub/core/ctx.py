@@ -55,6 +55,7 @@ LANES = {
     "audio.separate": "gpu · separate",
     "asr.transcribe": "gpu · asr",
     "asr.backcheck": "gpu · asr",
+    "asr.confirm": "gpu · asr",
     "text.boundaries": "gpu · tts",
     "audio.diarize": "gpu · diarize",
     "audio.embed": "gpu · tts",
@@ -134,6 +135,8 @@ def _env_pins(path: Path) -> dict[str, str]:
     pins: dict[str, str] = {}
     if path.exists():
         for line in path.read_text(encoding="utf-8").splitlines():
+            # "#nodeps: pkg==1.0": installed without its dependencies (pod/setup_env.sh)
+            line = line.removeprefix("#nodeps:")
             spec = line.split("#", 1)[0].strip()
             if spec:
                 pins[_pkg(re.split(r"[\[<>=!~ ;]", spec, maxsplit=1)[0])] = spec

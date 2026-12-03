@@ -132,6 +132,9 @@ class FakeASR(_Base):
                 words.append(Word(w=text, start_ms=ws, end_ms=round(ws + step * 0.85), conf=0.9))
         return WordTimeline(lang="en" if req.lang == "auto" else req.lang, words=words)
 
+    def op_asr_confirm(self, req: TranscribeReq, ctx: RunCtx) -> WordTimeline:
+        return self.op_asr_backcheck(req, ctx)
+
     def op_asr_backcheck(self, req: TranscribeReq, ctx: RunCtx) -> WordTimeline:
         audio, sr = read_wav(ctx.cas.path(req.audio_key))
         lang = req.lang if req.lang != "auto" else "en"
