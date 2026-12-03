@@ -369,3 +369,58 @@ Kit nghe-flashinfer, blind, 16 lines of the drama rated 1-5 each, 3 heard twice:
 drama's voicing 462 -> 282 s in a job. Its call keys differ from the plain model's (a param):
 every take is voiced again once. Measured on the RTX PRO 4500 (sm_120) only; the pods' other
 GPUs (RTX 4090 / L4, sm_89) are not tried yet.
+
+## G-OmniVoice's "remote code", read (2026-12-03)
+
+The owner asked what `trust_remote_code` was for before allowing it. Read, without loading the
+model: the repository at the pinned revision (f2b7321) holds **no code**: safetensors weights,
+JSON configs, a tokenizer, a chat template, a README and a picture. Its `config.json` differs
+from OmniVoice's only in `transformers_version` (5.8.1 against 5.3.0); the audio tokenizer's
+config is the same. The failure of 12-02 ("Kernel repository 'kernels-community/activation'
+could not verify publisher trust status") came from `transformers` itself: its activation
+layers are decorated with `use_kernel_forward_from_hub`, and the `kernels` library (0.19.1 in
+the tts env) wanted a compiled kernel from the Hub. Every worker now starts with
+`DISABLE_KERNEL_MAPPING=1` (the `kernels` switch that skips the Hub mapping): the pod runs no
+binary it did not install, and G-OmniVoice should load like OmniVoice, with nothing to trust.
+
+## Burned-in subtitles: a channel name is not a subtitle (2026-12-03)
+
+The owner: not every video has subtitles, and the text is not always where the band is. Tried
+on the laptop with a channel name drawn into two videos (ffmpeg drawtext):
+
+| Video | Before | After |
+|---|---|---|
+| The interview (no subtitles; a name card) + "抖音号 七七追剧" at the bottom | 95 garbled cues ("李俊男科育号七七追刷", conf 0.6-0.74) that would have rewritten the transcript | the name found on 3+ of the 12 sampled frames: static, no band, **0 cues** |
+| The short drama (97 subtitle lines) + "七七追剧" above them | the band was put on the channel name: **the 97 lines lost**, cues "七七追剧" of 7-12 s | the same band as without the name, 98 cues, the name cut out |
+| zh-short-drama, zh-cartoon, zh-drama (real subtitles) | | cues **identical** to the cached ones |
+
+Three guards (HARDSUB_VERSION 3):
+- `find_band_and_static`: a text read the same on STATIC_FRAMES (3) of the 12 sampled frames
+  (1/12 of the video apart) stays on screen; it marks no band and is cut out of the cues.
+- `subtitle_cues`: a cue longer than 20 s is no subtitle line (real ones: <= 4.5 s on the five
+  subtitled videos read so far).
+- `correct` reports `agreement`, the share of the cues' characters the ASR also heard; under
+  0.5 the job goes on as without subtitles and says so (real subtitles: ~0.9; the TikTok
+  drama's ASR differed from them by 8.8%).
+
+The one case these could turn the subtitles off for: subtitles that are not what is said
+(Cantonese speech under Mandarin subtitles, a translation); none met so far.
+
+The 39 old jobs forgotten on the volume freed 9.9 MB: they predate `calls.txt`, so their audio
+results could not be told from the eval cases'. Clean-up of everything the eval cases do not
+use: `keep_eval_only` (scratch script, run on the pod).
+
+### The walk fix, measured (3210e51, fresh drama, 2026-12-03 19:38)
+
+The self-references were ready 2 s after the voicing started (34 s the run before): the
+voicing no longer waits for them. The job took 766 s, but 132 s of it waited for the
+burned-in subtitles: the laptop's working tree had HARDSUB_VERSION 3 (the guard above, not
+yet committed), so the laptop read the drama's subtitles again while the job ran, beside
+another OCR run of mine. Without that wait ~634 s, against 623 s; the LLM also rewrote more
+this time (54 rewrites and 62 short-wording checks, against 21 and 29): run-to-run noise of
+the translation, not of the code. Lesson: no change to laptop-side code while a benchmark runs
+(the laptop runs the working tree, the pod the pushed commit).
+
+The eval that followed: 7 cases the same or better (zh-short-drama: QA failures 3 -> 2, end
+rises failed 2 -> 0); en-address did not finish: `Disk quota exceeded` on the volume (the old
+jobs' audio was still there, see above).
