@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 import numpy as np
+import pytest
 
 from dub.contracts.v1 import JoinReq
 from dub.ops.audio_io import read_wav, write_wav
@@ -304,24 +305,40 @@ def test_the_cascade_skips_the_checks_after_a_failure_and_keeps_the_same_referen
     assert all(c["failed"] for c in cands if c["cer"] is None)
 
 
-def test_ranked_checks_keep_the_same_references_with_fewer_back_checks(cfg, tmp_path, monkeypatch):
-    """M19: candidates checked in the order each pick ranks them, until it is decided."""
+@pytest.mark.parametrize("spare", [0, 3])
+@pytest.mark.parametrize("angry_fail", [2, 8])
+def test_ranked_checks_keep_the_same_references_with_fewer_back_checks(
+    cfg, tmp_path, monkeypatch, angry_fail, spare
+):
+    """M19: candidates checked in the order each pick ranks them, until it is decided (with
+    `spare` more at once: the same picks); the delivery clip heard angry says its neutral
+    sentences only when none of its angry ones passes (all 8 failing in the second case)."""
+    from dub.core import pipeline
+
+    monkeypatch.setattr(pipeline, "WALK_SPARE", spare)
     lp = cfg.langpack("vi")
     angry = lp.self_ref_emotion["angry"]
-    fails = set(lp.self_ref[0:3]) | set(angry[:2])  # the first ones fail: the walk goes on
+    fails = set(lp.self_ref[0:3]) | set(angry[:angry_fail])
     full, voiced_full, ops_full, _ = _self_refs_run(
         cfg, tmp_path, monkeypatch, 0, fails, "full", ranked=False
     )
     fast, voiced_fast, ops_fast, _ = _self_refs_run(
         cfg, tmp_path, monkeypatch, 0, fails, "ranked", ranked=True
     )
-    assert sorted(voiced_fast) == sorted(voiced_full)  # every candidate still voiced
-    assert [r["kept"] for r in fast.rows] == [r["kept"] for r in full.rows]
+    neutral_of_angry = {(1, f"self-ref-S1-{k}") for k in range(len(lp.self_ref))}
+    if angry_fail < len(angry):  # an angry sentence passed: its neutral ones never voiced
+        assert set(voiced_fast) == set(voiced_full) - neutral_of_angry
+    else:  # none did: voiced after all, in a second round
+        assert sorted(voiced_fast) == sorted(voiced_full)
+
+    def kept(res):
+        return [[r["candidates"][i]["text"] for i in r["kept"]] for r in res.rows]
+
+    assert kept(fast) == kept(full)
     assert fast.by_key == full.by_key and fast.by_emotion == full.by_emotion
-    assert ops_fast.count("asr.backcheck") < ops_full.count("asr.backcheck")
-    assert ops_fast.count("audio.embed") == ops_full.count("audio.embed")
-    assert ops_fast.count("audio.voice_profile") == ops_full.count("audio.voice_profile")
-    cands = [c for r in fast.rows for c in r["candidates"]]
-    assert any(c["failed"] == ["unranked"] for c in cands)
-    kept = [r["candidates"][i] for r in fast.rows for i in r["kept"]]
-    assert kept and all(not c["failed"] for c in kept)
+    # the fake candidates tie (no likeness, one emotion score): a tie is checked in full, so
+    # the checks saved here are those of the neutral sentences never voiced
+    assert ops_fast.count("asr.backcheck") <= ops_full.count("asr.backcheck")
+    if angry_fail < len(angry):
+        assert ops_fast.count("asr.backcheck") < ops_full.count("asr.backcheck")
+    assert all(not r["candidates"][i]["failed"] for r in fast.rows for i in r["kept"])

@@ -3049,6 +3049,16 @@ async def _self_refs(
         the next `step` of them until self_ref_keep of the group pass."""
         left = [k for k in ks if (j, k) not in voiced]
         if not step:
+            own = clip_emotion.get(clips[j].audio_key)
+            if ranked and own and left and said[j][left[0]][1] is None:
+                # M19: a clip in a clear emotion of its own falls back on its neutral sentences
+                # only when none of its emotion's pass (pick_emotion, then pick): they are
+                # voiced in a second round, and only then (on the drama 136 of 976 candidates)
+                mine = [k for k, (_, lab) in enumerate(said[j]) if lab == own]
+                if any((j, k) not in voiced for k in mine):
+                    return []
+                if any(not voiced[(j, k)].failed for k in mine):
+                    return []
             return left
         passed = sum(1 for k in ks if (j, k) in voiced and not voiced[(j, k)].failed)
         return [] if passed >= vc.self_ref_keep else left[:step]
