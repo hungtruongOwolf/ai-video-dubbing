@@ -988,6 +988,8 @@ async def run_job(
                     return
                 seed = ue.seed.get(u.id, 0)
                 await self_refs_ready()
+                if stale(u, tr, text):
+                    return
                 take: SynthRes = await cx.call(
                     "tts.synthesize",
                     lambda m: synth_request(u, text, pred, seed, m),
@@ -998,10 +1000,18 @@ async def run_job(
                     "audio.trim", media_ops.trim, TrimReq(audio_key=take.audio_key), TrimRes,
                     subject=u.id,
                 )  # fmt: skip
-                if inline_qa:
+                if inline_qa and not stale(u, tr, text):
                     await qa_take(u, trimmed.audio_key, text)
             except Exception as e:  # noqa: BLE001 - the voicing pass redoes it and reports
                 log(f"      voicing ahead of {u.id} failed: {e}")
+
+    def stale(u: Unit, tr: Translation, text: str) -> bool:
+        """The line was translated again (forms of address) or its short wording corrected
+        since this voicing ahead started, and its first take would now say something else:
+        the voicing pass would throw the take away (M19: ~70 TTS and ~63 QA runs a drama)."""
+        cur = translations.get(u.id)
+        return cur is not None and cur is not tr and (
+            choose(u, ue.apply_to_translation(cur))[1] != text)  # fmt: skip
 
     # The self-references (the launch is in launch_self_refs): started beside the script
     # reading when the references were final by then (M19), else here, beside the translation.
@@ -1079,6 +1089,9 @@ async def run_job(
             translations[tr.unit_id] = tr
             u_v = voiced_by_id.get(tr.unit_id)
             if u_v is not None and not spec.subs_only:
+                old = prefetched.get(tr.unit_id)
+                if old is not None and not old.done():
+                    old.cancel()  # voicing ahead of the translation this one replaces
                 prefetched[tr.unit_id] = asyncio.create_task(prefetch(u_v, tr))
 
     await asyncio.gather(*(translate_window(k, w) for k, w in sorted(groups.items())))
@@ -1220,6 +1233,8 @@ async def run_job(
     rewrite_checks: dict[str, str] = {}  # line -> kept | corrected | lost (M18)
     rewrite_reverted: list[str] = []  # rewritten before voicing, heard wrong: the old wording
     prosody_stats: dict[str, Any] = {}
+    agreement: asyncio.Task | None = None  # report-only measures, beside the mix (M19)
+    dub_emotion: dict[str, list[float]] = {}
     phrase_reverted: list[str] = []  # ...whose re-timed take the back-check no longer heard
     levels: dict[str, LineLevel] = {}  # unit id -> its level and the original's (mix gains)
     by_id = {u.id: u for u in units}
@@ -1860,17 +1875,23 @@ async def run_job(
             )
 
         placements = list(await asyncio.gather(*(dub_and_check(i) for i in range(len(units)))))
-        prosody_stats = await _prosody_agreement(cx, placements, line_prosody)
-        dub_emotion: dict[str, list[float]] = {}
-        prosody_stats.update(
-            await _emotion_agreement(
-                cx, placements, line_emotion, emotion_labels, log, dub_emotion
-            )  # fmt: skip
-        )
+
+        async def agree() -> dict[str, Any]:
+            """How the dub's prosody and emotion follow the source: metrics.json and
+            emotion.json only, so measured while the tiles are mixed and exported (M19: 9 s
+            before the mix on the drama)."""
+            st = await _prosody_agreement(cx, placements, line_prosody)
+            st.update(await _emotion_agreement(cx, placements, line_emotion, emotion_labels,
+                                               log, dub_emotion))  # fmt: skip
+            return st
+
+        agreement = asyncio.create_task(agree())
         if styles:
             prosody_stats["style_lines"] = sum(1 for p in placements if p.unit_id in line_refs)
             prosody_stats["style_by"] = style_by
-        # voicing ahead of translations that were replaced later: let them finish quietly
+        # voicing ahead that is still running is of no use now
+        for t in prefetched.values():
+            t.cancel()
         await asyncio.gather(*prefetched.values(), return_exceptions=True)
 
     # Post-hoc checks (one-take profiles) started as each line was placed; they finish while
@@ -1985,6 +2006,8 @@ async def run_job(
     )
     if export is not None:
         dub_audio_key, dub_m4a_key = await export
+    if agreement is not None:
+        prosody_stats.update(await agreement)
 
     # ---------------------------------------------------------------- outputs for review
     backcheck_text = {uid: join_words(c.words, tgt_lp.joiner) for uid, c in checks.items()}
