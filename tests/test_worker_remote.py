@@ -1041,3 +1041,17 @@ def test_the_laptop_waits_out_a_network_drop_but_not_an_error_of_the_pod():
 
     with pytest.raises(remote.RemoteError):  # the pod answered: not a network drop
         patient(refused, lambda _: None, sleep=slept.append)
+
+
+def test_the_boot_download_is_bounded_and_a_pod_that_never_answers_is_given_up(monkeypatch):
+    cfg = remote.PodConfig(image="img", gpus=["A"], volume_id=None, data_center=None)
+    cmd = remote.pod_body(cfg, "A", "abc123", "tok", claude_secret=False)["cmd"][0]
+    assert "--max-time" in cmd and "for i in" in cmd and "bash /tmp/dub-bootstrap.sh" in cmd
+    clock = [0.0]
+    monkeypatch.setattr(remote.time, "time", lambda: clock[0])
+    monkeypatch.setattr(remote.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+    monkeypatch.setattr(remote.Dubd, "health", lambda self: None)
+    state = remote.PodState(pod_id="p", url="http://x", token="t", gpu="g", ref="r")
+    with pytest.raises(remote.PodStuck, match="did not answer in 15 min"):
+        remote.wait_ready(state, lambda _: None, wait_minutes=45)
+    assert 15 * 60 < clock[0] < 16 * 60  # given up at 15 minutes, not 45

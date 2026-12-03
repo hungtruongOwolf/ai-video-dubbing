@@ -135,6 +135,13 @@ class PodConfig:
         return f"https://raw.githubusercontent.com/{slug}/{ref}/{path}"
 
 
+class PodStuck(RemoteError):
+    """The pod never answered: its boot hung (a download that never ends)."""
+
+
+ANSWER_MINUTES = 15  # a boot answers in 1-8 minutes (a cold one in any data center: ~5)
+
+
 @dataclass
 class PodState:
     pod_id: str
@@ -485,7 +492,13 @@ def pod_body(
         env["DUB_CANDIDATES"] = "1"
     if cfg.gpu_count > 1:
         env["DUB_GPU_COUNT"] = str(cfg.gpu_count)
-    boot = f"curl -fsSL {cfg.raw_url(ref, 'pod/bootstrap.sh')} | bash"
+    # 2026-12-04: a plain `curl | bash` hung for 30 minutes on raw.githubusercontent.com and
+    # the pod never booted: each try is bounded, and tried again
+    url = cfg.raw_url(ref, "pod/bootstrap.sh")
+    boot = (
+        f"for i in 1 2 3 4 5; do curl -fsSL --connect-timeout 20 --max-time 120 {url} "
+        f"-o /tmp/dub-bootstrap.sh && break; sleep 10; done; bash /tmp/dub-bootstrap.sh"
+    )
     body: dict[str, Any] = {
         "name": f"dub-{time.strftime('%m%d-%H%M')}",
         "image": cfg.image,
@@ -519,12 +532,14 @@ def pod_up(
     wait_minutes: float = 45,
     until: str = "ready",
     anywhere: bool = True,
+    _retry: bool = True,
 ) -> PodState:
     """Rent (or reuse) the pod and wait for it: `until="ready"` waits for every worker to load
     its models (`dub up`); `until="dubd"` returns as soon as the pod server answers, so that a
     job can start its separation and ASR while TTS still loads (`dub run --remote`)."""
     api = Runpod(runpod_key())
     state = PodState.load(ws_root)
+    created = False
     if state and (pod := api.get_pod(state.pod_id)) and pod_status_of(pod) == "RUNNING":
         log(f"[up] reusing pod {state.pod_id} ({state.gpu})")
         ref = git_ref(repo_root)
@@ -573,13 +588,23 @@ def pod_up(
             volume=volume,
         )
         state.save(ws_root)
+        created = True
         log(f"[up] created pod {state.pod_id} on {gpu} at ${state.cost_per_hr}/h, code {ref[:8]}")
         if not volume:
             where = pod.get("dataCenterId") or "another data center"
             log(f"[up] in {where}, without the network volume: its first boot installs the "
                 "envs and models on its own disk (minutes more), and the cache of earlier "
                 "dubs is not there")  # fmt: skip
-    wait_ready(state, log, wait_minutes, until=until)
+    try:
+        wait_ready(state, log, wait_minutes, until=until)
+    except PodStuck as e:
+        if not (created and _retry):
+            raise
+        log(f"[up] {e}: its boot hung; terminating it and renting another")
+        api.delete_pod(state.pod_id)
+        PodState.path(ws_root).unlink(missing_ok=True)
+        return pod_up(cfg, ws_root, repo_root, gpus=gpus, log=log, wait_minutes=wait_minutes,
+                      until=until, anywhere=anywhere, _retry=False)  # fmt: skip
     return state
 
 
@@ -627,14 +652,22 @@ def create_with_retry(
 
 
 def wait_ready(
-    state: PodState, log: Callable[[str], None], wait_minutes: float, until: str = "ready"
+    state: PodState,
+    log: Callable[[str], None],
+    wait_minutes: float,
+    until: str = "ready",
+    answer_minutes: float = ANSWER_MINUTES,
 ) -> None:
     dubd = Dubd(state.url, state.token)
     deadline = time.time() + wait_minutes * 60
     last = ""
     t0 = time.time()
+    answered = False
     while time.time() < deadline:
         h = dubd.health()
+        answered = answered or bool(h)
+        if not answered and time.time() - t0 > answer_minutes * 60:
+            raise PodStuck(f"pod {state.pod_id} did not answer in {answer_minutes:g} min")
         if h:
             envs = h.get("envs", {})
             line = ", ".join(f"{n}: {e['status']}" for n, e in envs.items()) or "no workers"
