@@ -424,3 +424,62 @@ the translation, not of the code. Lesson: no change to laptop-side code while a 
 The eval that followed: 7 cases the same or better (zh-short-drama: QA failures 3 -> 2, end
 rises failed 2 -> 0); en-address did not finish: `Disk quota exceeded` on the volume (the old
 jobs' audio was still there, see above).
+
+### The eval at 12ca2e7 (subtitle guards, no Hub kernels), and its noise
+
+All 8 cases finished (en-address too, the volume freed): 81 measures the same, 6 better
+(zh-short-drama: QA failures 3 -> 2, cut-offs 1 -> 0, overflows 8 -> 4...), one worse than its
+tolerance: zh-short-drama sim_p50 0.825 -> 0.798. That is noise, not this change: across the
+12 eval runs kept, zh-short-drama's sim_p50 ranged 0.762-0.830 (sd 0.019) and the baseline's
+0.825 was a high draw. sim_p50's tolerance (0.02) is under the run-to-run spread of the cases
+with many short lines:
+
+| case | runs | sim_p50 range | sd |
+|---|---:|---|---:|
+| zh-cartoon | 10 | 0.534-0.635 | 0.040 |
+| zh-drama | 11 | 0.707-0.811 | 0.038 |
+| ja-conversation | 9 | 0.771-0.821 | 0.022 |
+| zh-short-drama | 12 | 0.762-0.830 | 0.019 |
+| es-spontaneous | 9 | 0.521-0.562 | 0.015 |
+| zh-interview | 10 | 0.795-0.827 | 0.013 |
+| vi-documentary | 9 | 0.747-0.776 | 0.011 |
+| en-address | 9 | 0.520-0.537 | 0.006 |
+
+(the runs span several code versions, so these are upper bounds of the noise). The takes are
+not bit-identical from run to run since FlashInfer: the batches a take lands in differ.
+
+The 12-03 clean-up of the volume (keep only what the eval cases' calls.txt name): 18 916 stored
+audio results forgotten, 18 586 files and 444 temp files deleted, 12.1 GB freed; the drama's
+source audio is gone. A second pass found nothing more.
+
+## Series: the actors kept across episodes (`dub run --series NAME`, off by default)
+
+Tried on the 38-minute drama cut in two (episode 1: 0-19 min, episode 2: 19-38 min), on
+2026-12-03 (6b3777d): episode 1 with the series on (8 actors kept), episode 2 alone, episode 2
+with the series on.
+
+Who matched, by voice centroid (ECAPA cos to episode 1's actors; names from the cast sheets):
+
+| episode 2 | the right actor | its similarity | best other | decided |
+|---|---|---:|---:|---|
+| S2 Lục Trầm | A3 Lục Thần | 0.95 | 0.45 | A3 (right) |
+| S5 Tô Hiểu Nhiễm | A1 Tô Tiểu Nhiễm | 0.84 | 0.65 | A1 (right) |
+| S4 Hứa Niệm | A5 Hứa Niệm | 0.93 | **0.95** (A2 Thư Nhiên) | none (margin 0.02) |
+| S1 Thư Nhiên | A2 Thư Nhiên | 0.88 | **0.89** (A5) | none (margin 0.01) |
+| S3 Lục Trầm's mother | A4 | 0.86 | 0.85 (A2) | none (margin 0.01) |
+| S7 narrator, S9 a relative | (new) | - | 0.21-0.28 | none |
+
+The women's voices of this drama are too alike for the voice print alone (two different
+actresses of episode 1 at 0.89): by voice, Hứa Niệm would have been given Thư Nhiên's
+references. The margin rule (0.05) refused all three close calls, so nothing was given to the
+wrong person. The names the cast sheet reads tell them apart where the voices do not
+(Hứa Niệm / Hứa Niệm, Thư Nhiên / Lâm Thư Nhiên, mẹ Lục Thần / mẹ của Lục Trầm): next step,
+names as a second signal (and the stored names given to the script reading, so that a name is
+spelled the same in every episode: "Lục Thần" in one, "Lục Trầm" in the other).
+
+With the two matched speakers: 17 of 42 clips voiced from the stored references, 25 built
+(42 when alone). Their lines measured worse against episode 2's own voices: QA failures 6 ->
+12, sim_p50 0.807 -> 0.705, CER p95 0.087 -> 0.111 (all 211 lines; only S2's and S5's
+differ). The likeness is measured against this episode's recording of the actor, which the
+references from episode 1 do not copy: whether that is heard, and whether one voice across
+episodes is worth it, is for the ears (kit nghe-bo-phim: the 14 lines that differ).
