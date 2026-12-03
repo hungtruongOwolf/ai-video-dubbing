@@ -23,8 +23,15 @@ class Workspace:
     db: JobDB
 
     @classmethod
-    def open(cls, root: Path, db_path: Path | None = None, local: Path | None = None) -> Workspace:
-        """`local`: the pod's container disk, the store's fast tier (dub.store.cas)."""
+    def open(
+        cls, root: Path, db_path: Path | None = None, local: Path | None | str = "env"
+    ) -> Workspace:
+        """`local`: the pod's container disk, the store's fast tier (dub.store.cas); by default
+        `DUB_LOCAL_STORE` (`local_store`), so that a process on the pod (an experiment) finds
+        the files dubd's jobs wrote there (2026-12-03: tts_ab.py read only the volume and every
+        take was "No such file"); None: the volume only."""
+        if local == "env":
+            local = local_store()
         root = Path(root)
         root.mkdir(parents=True, exist_ok=True)
         return cls(
