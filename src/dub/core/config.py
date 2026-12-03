@@ -345,6 +345,11 @@ class VoiceCfg(Cfg):
     self_ref_lid_min: float = 0.98
     self_ref_cer_max: float = 0.1
     self_ref_margin_min: float = 0.02
+    # dub run --series: a speaker is an actor of the series when its voice centroid is this
+    # close to the actor's (ECAPA cos; voices closer than qa.twin_sim 0.8 count as near-twins
+    # elsewhere) and closer than to any other actor by series_margin
+    series_match_min: float = 0.8
+    series_margin: float = 0.05
     self_ref_keep: int = 2
     # None passed: keep the best that failed only on the language, from this p(lang) up
     # (dub.ops.self_ref.pick_relaxed); 0 = off (the actor's clip as it is)

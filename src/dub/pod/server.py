@@ -167,6 +167,7 @@ class Jobs:
             fresh=bool(body.get("fresh", False)),
             params=dict(body.get("params") or {}),
             hardsubs=[HardsubCue.model_validate(c) for c in body.get("hardsubs") or []],
+            series=str(body["series"]) if body.get("series") else None,
         )
         overrides = overrides_for(self.cfg, list(body.get("use", [])), bool(body.get("fake")))
         # its audio results kept on the volume after the job: off when the laptop forgets the

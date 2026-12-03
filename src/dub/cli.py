@@ -149,6 +149,12 @@ def build_parser() -> argparse.ArgumentParser:
         "many players ignore the default track and play the original)",
     )
     r.add_argument(
+        "--series",
+        metavar="NAME",
+        help="episodes of one series: each actor's voice is made once and reused in the next "
+        "episodes (and sounds the same in all); off by default",
+    )
+    r.add_argument(
         "--keep-on-pod",
         action="store_true",
         help="keep the video's audio on the pod for a quick re-render (default: deleted from the "
@@ -371,7 +377,7 @@ def _opts(a, **over) -> RunOptions:
         confirm_cast=getattr(a, "confirm_cast", False), config_dir=a.config_dir,
         keep_original_audio=getattr(a, "keep_original_audio", False),
         hardsubs=not getattr(a, "no_hardsubs", False), fresh=getattr(a, "fresh", False),
-        keep_audio=getattr(a, "keep_on_pod", True),
+        keep_audio=getattr(a, "keep_on_pod", True), series=getattr(a, "series", None),
         **over,
     )  # fmt: skip
 

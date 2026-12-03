@@ -121,17 +121,27 @@ def build() -> Any:
 
     @server.tool(annotations=ToolAnnotations(destructive_hint=False, open_world_hint=True))
     def dub_start(video: str, to: str = "vi", out_dir: str | None = None,
-                  profile: str = "final", keep_on_pod: bool = False) -> dict:  # fmt: skip
+                  profile: str = "final", keep_on_pod: bool = False,
+                  series: str | None = None) -> dict:  # fmt: skip
         """Start dubbing a video (a file path or a link) into `to` (vi, en, ...; several:
         "vi,en") on the rented GPU pod. COSTS MONEY (~$0.6-0.9/h): confirm with the user first.
         Returns a run id at once; follow it with dub_progress. out_dir: where the dubbed video
         goes (default: next to the source). The video's audio is deleted from the pod once the
         dubbed video is written (its translation stays); keep_on_pod=True keeps it for a quick
-        re-render (corrections expected soon)."""
+        re-render (corrections expected soon). series: the name of the series this video is an
+        episode of, when the user wants its actors' voices made once and reused (off unless
+        the user asks)."""
         if not re.match(r"https?://", video) and not Path(video).expanduser().exists():
             raise ValueError(f"no such file: {video}")
         run = runs.start(
-            workspace(), repo_root(), video, to, profile, out_dir, keep_on_pod=keep_on_pod
+            workspace(),
+            repo_root(),
+            video,
+            to,
+            profile,
+            out_dir,
+            keep_on_pod=keep_on_pod,
+            series=series,
         )
         return {"run_id": run.id, "log": run.log, "next": "dub_progress(run_id) in a few minutes"}
 

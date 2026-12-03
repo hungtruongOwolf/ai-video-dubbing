@@ -46,7 +46,7 @@ def runs_dir(ws_root: Path) -> Path:
 
 
 def run_args(video: str, to: str, profile: str, out_dir: str | None, remote: bool,
-             keep_on_pod: bool = False) -> list[str]:  # fmt: skip
+             keep_on_pod: bool = False, series: str | None = None) -> list[str]:  # fmt: skip
     args = ["run", video, "--to", to, "--profile", profile]
     if remote:
         args.append("--remote")
@@ -54,18 +54,20 @@ def run_args(video: str, to: str, profile: str, out_dir: str | None, remote: boo
         args += ["--out-dir", out_dir]
     if keep_on_pod:
         args.append("--keep-on-pod")
+    if series:
+        args += ["--series", series]
     return args
 
 
 def start(ws_root: Path, repo_root: Path, video: str, to: str = "vi", profile: str = "final",
           out_dir: str | None = None, remote: bool = True,
-          keep_on_pod: bool = False) -> Run:  # fmt: skip
+          keep_on_pod: bool = False, series: str | None = None) -> Run:  # fmt: skip
     """Launch `dub run` detached (it survives the MCP server and the client closing)."""
     d = runs_dir(ws_root)
     d.mkdir(parents=True, exist_ok=True)
     rid = time.strftime("%Y%m%d-%H%M%S")
     log = d / f"{rid}.log"
-    args = run_args(video, to, profile, out_dir, remote, keep_on_pod)
+    args = run_args(video, to, profile, out_dir, remote, keep_on_pod, series)
     run = Run(id=rid, video=video, to=to, args=args, log=str(log))
     env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
     cmd = [sys.executable, "-m", "dub.runs", str(log), *run.args]

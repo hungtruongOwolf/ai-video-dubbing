@@ -106,6 +106,11 @@ def referenced_keys(ws: Workspace, skip: frozenset[str] | set[str] = frozenset()
     files = [f for f in ws.memo.files() if f.stem not in skip]  # both tiers on the pod
     for found in _parallel(refs, files):
         keys.update(found)
+    for f in (ws.root / "series").glob("*.json"):  # actors kept across episodes (dub run --series)
+        try:
+            keys.update(cas_keys(json.loads(f.read_text(encoding="utf-8"))))
+        except (OSError, json.JSONDecodeError):
+            pass
     sources = ws.root / "sources.json"
     if sources.exists():
         try:

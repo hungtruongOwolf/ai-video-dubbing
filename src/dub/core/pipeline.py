@@ -19,6 +19,7 @@ import json
 import os
 import re
 import statistics
+import threading
 import time
 import unicodedata
 from collections import Counter
@@ -126,6 +127,7 @@ from dub.ops import refs as refs_ops
 from dub.ops import risk as risk_ops
 from dub.ops import segment as segment_ops
 from dub.ops import self_ref as selfref_ops
+from dub.ops import series as series_ops
 from dub.ops import speakers as speaker_ops
 from dub.ops import style as style_ops
 from dub.ops import subs as subs_ops
@@ -163,6 +165,7 @@ class JobSpec:
     fresh: bool = False  # recompute every step, ignoring the cache (dub bench speed --fresh)
     params: dict[str, dict[str, Any]] = field(default_factory=dict)  # provider -> overrides
     hardsubs: list[HardsubCue] = field(default_factory=list)  # burned-in subtitles (laptop OCR)
+    series: str | None = None  # the actors kept across a series' episodes (dub.ops.series)
 
 
 @dataclass
@@ -251,6 +254,12 @@ async def run_job(
     # M19: on the pod the job's files and results go to the container disk; what outlives
     # the pod is copied to the volume after the job (dub.store.tier). Off: to the volume.
     ws = ws.view(write_local=cfg.dub.throughput.local_store)
+    # dub run --series: the actors kept from the series' earlier episodes (dub.ops.series)
+    series_path = series_ops.path_for(ws.root, spec.series) if spec.series else None
+    series_actors: list[series_ops.Actor] = (
+        await asyncio.to_thread(series_ops.load, series_path) if series_path else [])  # fmt: skip
+    series_matched: dict[str, tuple[str, float]] = {}  # speaker -> (actor, similarity)
+    series_reused: list[str] = []  # clips voiced from an actor's stored reference
     lag = LoopLag().start()
     profile_name = spec.profile or cfg.dub.profile
     profile = cfg.profile(profile_name)
@@ -645,7 +654,14 @@ async def run_job(
                 if lab in tgt_lp.self_ref_emotion and p >= emotion_ops.CLEAR_P and clip:
                     line_label[u.id] = lab
                     line_needs.setdefault(clip.audio_key, set()).add(lab)
-        return asyncio.create_task(
+        if series_actors:  # dub run --series: the actors heard in earlier episodes
+            cents = {r.speaker: r.centroid for r in refs.refs if r.speaker in used and r.centroid}
+            series_matched.clear()
+            series_matched.update(series_ops.match(cents, series_actors, vc.series_match_min,
+                                                   vc.series_margin))  # fmt: skip
+        reuse = [c for c in clips if c.speaker in series_matched]
+        clips = [c for c in clips if c.speaker not in series_matched]
+        task = asyncio.create_task(
             _self_refs(
                 cx,
                 refs,
@@ -660,6 +676,21 @@ async def run_job(
                 line_needs,
             )  # fmt: skip
         )
+        if not reuse:
+            return task
+        by_key, by_emotion = series_ops.given(reuse, series_matched, series_actors, clip_emotion)
+        series_reused[:] = [c.audio_key for c in reuse]
+        found = ", ".join(f"{s} = {a} ({sim:.2f})"
+                          for s, (a, sim) in sorted(series_matched.items()))  # fmt: skip
+        log(f"      series {spec.series!r}: {found}; {len(reuse)} clips voiced from the actors' "
+            f"stored references, {len(clips)} clips get theirs built")  # fmt: skip
+
+        async def with_series() -> SelfRefs:
+            built = await task
+            return SelfRefs({**built.by_key, **by_key}, built.rows,
+                            {**built.by_emotion, **by_emotion})  # fmt: skip
+
+        return asyncio.create_task(with_series())
 
     # M19: the audition changes a speaker's reference only when it has other clips to try. With
     # none (voice.audition 1) the references are final now, so the delivery clips and the
@@ -2037,6 +2068,12 @@ async def run_job(
         metrics["untranslated_original"] = len(lost)
     if self_refs.rows:
         metrics["self_refs"] = _self_ref_metrics(self_refs)
+    if series_path is not None and not spec.subs_only:
+        metrics["series"] = await asyncio.to_thread(
+            _keep_series, ws, series_path, spec.series or "", series_matched, refs.refs,
+            self_refs, {c.id: (c.name or c.role or "", c.gender) for c in sheet.cast.speakers},
+            job_id, len(series_reused), log,
+        )  # fmt: skip
     metrics["event_loop"] = lag.stop()
     result = JobResult(
         job_id=job_id,
@@ -3338,6 +3375,37 @@ async def _self_refs(
         log(f"      references in a line's emotion: {len(by_emotion)} (clip, emotion) "
             f"{dict(per)}")  # fmt: skip
     return SelfRefs(by_key, rows, by_emotion)
+
+
+_SERIES_LOCK = threading.Lock()  # dubd runs several episodes at once: one writer at a time
+
+
+def _keep_series(
+    ws: Workspace,
+    path: Path,
+    name: str,
+    matched: dict[str, tuple[str, float]],
+    speakers: list[VoiceRef],
+    self_refs: SelfRefs,
+    names: dict[str, tuple[str, str]],
+    job_id: str,
+    reused: int,
+    log: Callable[[str], None],
+) -> dict[str, Any]:
+    """The series after this episode, on the volume (its actors' audio copied there too: on a
+    pod the job's files are on the container disk). Read again under the lock: an episode
+    dubbed at the same time may have added actors."""
+    built = series_ops.built_refs(self_refs.rows, self_refs.by_key, self_refs.by_emotion)
+    with _SERIES_LOCK:
+        actors, new = series_ops.updated(series_ops.load(path), matched, speakers, built,
+                                         names, job_id)  # fmt: skip
+        for k in series_ops.keys(actors):
+            ws.cas.upload(k)
+        series_ops.save(path, actors, name)
+    log(f"      series {name!r}: {len(actors)} actors kept ({len(new)} new: "
+        f"{', '.join(new) or 'none'})")  # fmt: skip
+    return {"name": name, "actors": len(actors), "new": new, "clips_reused": reused,
+            "matched": {s: [a, sim] for s, (a, sim) in sorted(matched.items())}}  # fmt: skip
 
 
 async def _voices_on_the_mix(cx: Ctx, media: MediaInfo, spec: JobSpec) -> int | None:

@@ -45,6 +45,8 @@ class RunOptions:
     # the pod copies the job's audio results to its volume after the job (M19): off when the
     # video is forgotten on the pod once downloaded (dub run without --keep-on-pod)
     keep_audio: bool = True
+    # the actors of a series kept from one episode to the next (dub.ops.series); None: off
+    series: str | None = None
 
 
 @dataclass
@@ -190,7 +192,7 @@ def run_video(opts: RunOptions, ws: Workspace, log: Callable[[str], None] = prin
         profile=opts.profile, transcript_key=transcript_key_for(ws, opts, log),
         speakers_hint=opts.speakers, subs_only=opts.subs_only, edits=edits, export=opts.export,
         analysis_only=opts.analysis_only, confirm_cast=opts.confirm_cast, fresh=opts.fresh,
-        params=parse_params(opts.params), hardsubs=hardsubs,
+        params=parse_params(opts.params), hardsubs=hardsubs, series=opts.series,
     )  # fmt: skip
     if opts.remote:
         return _run_remote(opts, ws, spec, log, pod, ocr)
@@ -276,6 +278,7 @@ def _run_remote(
         "use": opts.use, "fake": opts.fake, "export": spec.export,
         "analysis_only": spec.analysis_only, "confirm_cast": spec.confirm_cast,
         "fresh": spec.fresh, "params": spec.params, "keep_audio": opts.keep_audio,
+        "series": spec.series,
         "edits": [e.model_dump(mode="json") for e in spec.edits],
         "hardsubs": [c.model_dump() for c in spec.hardsubs],
         "hardsubs_pending": ocr is not None,
