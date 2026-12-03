@@ -571,3 +571,48 @@ changed (the flagged ones end 0.3-4.2 s sooner: the line starts at its slot inst
 the sound and the silence); QA failures the same in every case (no word lost); zh-drama:
 cer_p95 0.083 -> 0, onset_p95 120 -> 92 ms, cut-offs 2 -> 1, sim_p50 0.726 -> 0.741.
 Not covered: the quiet lead-in (1 heard in 8), and 3 of the 15 heard.
+
+## The night of 2026-12-04
+
+**The fresh 38-minute drama on the RTX PRO 4500** (ChunkFormer back-check, stray-sound cut;
+3cd3d72/d475feb): **515 s and 501 s** (two runs, the second on the same pod), against 623 s
+with FlashInfer alone: ~13.4 minutes for 60 minutes of video.
+
+| step | 623 s run (FI) | 515 s run |
+|---|---:|---:|
+| separation | 62 | 64 |
+| speakers (turn ASR, 3 LLM readings) | 185 | 184 |
+| script reading (LLM) | 25 | 28 |
+| translating (LLM; the self-references on the GPU meanwhile) | 103 | 128 |
+| voicing | 213 | **75** |
+| mixing, export | 31 | 31 |
+
+The voicing is no longer the GPU's: its last 75 s wait on the LLM (101 rewrites and 107
+short-wording checks this run, 21 and 29 in the 623 s one: the translation's lengths vary
+from run to run). The LLM is now on ~310 of the 515 s (readings 80, script 28, translation
+102, short checks and rewrites ~100): the next speed work is there (the rewrites start only
+once the whole translation is done and voiced; the voicing ahead during the translation
+could start them).
+
+**The series, with names** (a new series on the drama cut in two): episode 2 matched S1 = A2
+(Thư Nhiên, 0.88) and S4 = A5 (Hứa Niệm, 0.93) by their names, S2 and S5 by voice: 29 of 42
+clips voiced from the stored references, 13 built (42 when alone; 25 with voice only). S3
+(Lục Trầm's mother) stayed new. Against episode 2 alone (an older run, before the CTC
+back-check and the stray cut, so not a clean A/B): QA failures 6 -> 7, sim_p50 0.807 ->
+0.741, emotion_cos 0.129 -> 0.093, cut-offs 2 -> 0, onset_p95 160 -> 120 ms.
+
+**What went wrong, and what was changed**:
+- The laptop's network dropped while a 20-minute job ran: `dub run` died on its next poll
+  (the job finished on the pod). Now polls and downloads wait out a drop (up to 15 min).
+- A pod's start command (`curl | bash`) hung on GitHub for 30 minutes: now bounded and tried
+  again; a new pod that has not answered in 15 minutes is replaced.
+- Two pods then hung in their boot: **the network volume was full** (git could not write the
+  new code): uv-cache 47 GB, envs 18, models 17, workspace 10. The envs' package cache keeps
+  every version installed since M1 and is never pruned (the envs link into it). New option
+  `software_on_volume: false`: the software on the pod's own disk (installed at boot, 280 s
+  cold on a 4090; a boot from the volume took 597 s tonight), the volume for the workspace
+  only (ws links to it). Deleting the old software from the volume (~82 GB) is the owner's
+  decision.
+- The separation worker died once (native crash, no traceback) on the first job after a
+  series episode on the same pod, while that episode's audio was being copied to the nearly
+  full volume; not reproduced by two fresh runs in a row on one pod. Open.
