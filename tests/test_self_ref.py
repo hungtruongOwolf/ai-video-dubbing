@@ -342,3 +342,23 @@ def test_ranked_checks_keep_the_same_references_with_fewer_back_checks(
     if angry_fail < len(angry):
         assert ops_fast.count("asr.backcheck") < ops_full.count("asr.backcheck")
     assert all(not r["candidates"][i]["failed"] for r in fast.rows for i in r["kept"])
+
+
+def test_a_cancelled_waiter_leaves_the_shared_self_references_running():
+    """M19 regression: cancelling a voicing ahead (its line translated again) that waits for the
+    self-references must not cancel them for every other line."""
+    import asyncio
+
+    from dub.core.pipeline import _await_shared
+
+    async def main() -> tuple[bool, object]:
+        shared = asyncio.create_task(asyncio.sleep(0.2, result="refs"))
+        stale = asyncio.create_task(_await_shared(shared))
+        other = asyncio.create_task(_await_shared(shared))
+        await asyncio.sleep(0.05)
+        stale.cancel()
+        got = await other
+        return shared.cancelled(), got
+
+    cancelled, got = asyncio.run(main())
+    assert not cancelled and got == "refs"

@@ -1057,7 +1057,7 @@ async def run_job(
         if task is None:
             return
         try:
-            built: SelfRefs | Exception = await task
+            built: SelfRefs | Exception = await _await_shared(task)
         except (RoutingError, ProviderError) as e:
             built = e
         if self_task is task:  # the first waiter to wake sets them up
@@ -2286,6 +2286,13 @@ def _prefer_take(
     if new.passed != cur.passed:
         return new.passed
     return fuller if new.passed else new.score > cur.score
+
+
+async def _await_shared(task: asyncio.Task) -> Any:
+    """Await a task several waiters share. asyncio cancels the task a cancelled waiter awaits:
+    a voicing ahead cancelled because its line was translated again (M19) cancelled the
+    self-references every line waits for, and the job failed (an eval case, 2026-12-03)."""
+    return await asyncio.shield(task)
 
 
 # M19: candidates checked at once beyond those a ranked pick still needs (see _self_refs). On
