@@ -35,6 +35,8 @@ prompt_files:                  # prompt text is hashed into the cache key
   text.speakers: text_speakers.v1.md
   text.speakers+parallel_windows_speakers: text_speakers_cast.v1.md  # the cast, read first
 limits: {max_concurrency: 32}  # M5: rewrites of a 60-min final queue behind translation.
+# M19 (2026-12-04): 16 -> 32 in flight: the drama's translation window 102 -> 75 s (59 calls),
+# no usage-limit error (one run; the LLM is now ~60% of a dub's critical path)
 # M19: 8 -> 16 calls in flight: on the pod, 10-line translations of the drama gave 79-98
 # calls/min at 8 and 149-159 at 16, the same latency (p50 4.7-5.3 s), no errors
 on_error:
