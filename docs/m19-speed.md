@@ -553,3 +553,21 @@ from the series' (episode 1's, B), rated 1-5 on their own, in random order: A 4.
 ratings), B 4.75 (16); per line 11 the same, A better on 2, B better on 1 (sign test: nothing);
 the 3 repeats rated identically. The likeness the voice print loses (sim_p50 0.807 -> 0.705)
 is hardly heard: the series references are usable, the feature stays opt-in.
+
+## A stray sound before the line, cut (0c... "Trim cuts a stray sound")
+
+The owner, on what the extra sound is: "a 'sựt', or half a syllable, then the line; not a
+word". Kit nghe-dau-cau (34 of the eval's takes, in groups by the shape of their start, rated
+blind): islands of 80-180 ms then silence heard 6 of 6; of <= 60 ms 4 of 6 (exactly the four
+with >= 500 ms of silence after them); of 200-300 ms 3 of 6 (those with >= 1.2 s after them);
+a quiet lead-in (the second shape of nghe-du-chu) 1 of 8; takes with neither 1 of 8. The rule
+in media.stray_lead (a burst <= 180 ms then >= 440 ms of silence, or <= 300 ms then >= 1 s,
+unless the burst can hold the words before the line's first written pause) takes 12 of the
+15 heard and none of the 19 clean, and 17 of the eval's 191 takes (9%).
+
+trim cuts the burst and its silence when it has the line (takes, self-reference candidates).
+The eval (RTX PRO 4500 with the volume, the cache of the earlier run): PASS; 21 of 191 takes
+changed (the flagged ones end 0.3-4.2 s sooner: the line starts at its slot instead of after
+the sound and the silence); QA failures the same in every case (no word lost); zh-drama:
+cer_p95 0.083 -> 0, onset_p95 120 -> 92 ms, cut-offs 2 -> 1, sim_p50 0.726 -> 0.741.
+Not covered: the quiet lead-in (1 heard in 8), and 3 of the 15 heard.
