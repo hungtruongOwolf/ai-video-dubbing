@@ -151,3 +151,34 @@ def test_chinese_is_scored_in_simplified_characters(monkeypatch):
     assert mixed.f1 == 1.0 and mixed.n_gold == 2  # the end of the text is not a boundary
     monkeypatch.setattr(seg, "_simplified", lambda texts: texts)  # scripts as written
     assert seg.boundary_f1(pred, gold_trad, "zh").f1 < 1.0
+
+
+def test_a_stray_sound_before_the_line_is_cut_with_its_silence(tmp_path):
+    """The owner's "'sựt', or half a syllable, then the line" (kit nghe-dau-cau): a short
+    burst, a long silence, then the voice. Cut when the line writes no pause that early."""
+    import numpy as np
+
+    from dub.contracts.v1 import TrimReq
+    from dub.ops.audio_io import write_wav
+    from dub.ops.media import trim
+    from dub.store import CAS
+
+    sr = 24000
+    rng = np.random.default_rng(0)
+
+    def ms(n):
+        return int(sr * n / 1000)
+
+    burst = 0.5 * rng.standard_normal(ms(140))
+    voice = 0.5 * np.sin(2 * np.pi * 220 * np.arange(ms(1000)) / sr)
+    x = np.concatenate([np.zeros(ms(100)), burst, np.zeros(ms(760)), voice, np.zeros(ms(200))])
+    cas = CAS(tmp_path / "cas")
+    p = tmp_path / "take.wav"
+    write_wav(p, x.astype(np.float32)[:, None], sr)
+    key = cas.put_file(p)
+    cut = trim(TrimReq(audio_key=key, text="Vì thế phe đối lập mới muốn đuổi tôi."), cas)
+    assert 1000 <= cut.dur_ms <= 1060 and cut.lead_ms >= 980  # the burst and its silence gone
+    kept = trim(TrimReq(audio_key=key, text="À, thế à?"), cas)  # "À," fits in the burst
+    assert kept.dur_ms >= 1900
+    calibration = trim(TrimReq(audio_key=key), cas)  # no text: the silence only
+    assert calibration.dur_ms == kept.dur_ms

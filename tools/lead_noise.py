@@ -85,8 +85,14 @@ def features(db: np.ndarray, text: str) -> dict:
         "island_ms": island if not pause_written else None,
         "gap_ms": gap if not pause_written else None,
         "lead_ms": lead,
-        "flags": [f for f, on in (("island", island is not None and not pause_written),
-                                  ("lead", lead >= LEAD_MIN_MS)) if on],  # fmt: skip
+        "flags": [
+            f
+            for f, on in (
+                ("island", island is not None and not pause_written),
+                ("lead", lead >= LEAD_MIN_MS),
+            )
+            if on
+        ],  # fmt: skip
     }
 
 

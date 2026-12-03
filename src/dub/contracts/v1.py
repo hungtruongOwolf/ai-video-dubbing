@@ -723,6 +723,9 @@ class TrimReq(Model):
 
     audio_key: str
     pad_ms: int = 20  # air kept on each side
+    # the line the clip says: a stray sound before it, then a silence, is cut too (M19);
+    # None (a reference's calibration): the silence only
+    text: str | None = None
 
 
 class EndLevel(Model):

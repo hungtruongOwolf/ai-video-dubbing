@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import functools
 import json
+import re
 import shutil
 import subprocess
 import wave
@@ -206,6 +207,48 @@ def to_mono16k(req: AudioReq, cas: CAS) -> AudioRes:
 TRIM_FRAME_MS = 10
 TRIM_REL_DB = 40.0  # a frame is "voice" if within 40 dB of the loudest frame...
 TRIM_FLOOR_DB = -55.0  # ...and louder than this
+# M19: a stray sound before the line, then a silence: the owner hears "a 'sựt', or half a
+# syllable, then the line" (kit nghe-dau-cau, 2026-12-03). In 20 ms frames, the sound above
+# STRAY_SILENT_DB under the peak: a burst of <= 180 ms then >= 440 ms of silence, or <= 300 ms
+# then >= 1 s. On the kit's 34 takes: 12 of the 15 heard with one, none of the 19 heard
+# clean; 17 of the eval's 191 takes (9%). A burst long enough to say the words up to the
+# line's first written pause ("À, ...") is that pause, not a stray sound.
+STRAY_FRAME_MS = 20
+STRAY_SILENT_DB = -45.0
+STRAY_RULES = ((180, 440), (300, 1000))  # (burst at most, silence after it at least), ms
+STRAY_SYLLABLE_MS = 70  # the shortest a syllable is said
+_PAUSE_MARK = re.compile(r"[,.!?…:;—-]$")
+
+
+def stray_lead(mono: np.ndarray, sr: int, text: str) -> int | None:
+    """The sample where the line starts after a stray sound at the clip's start, or None."""
+    hop = max(1, sr * STRAY_FRAME_MS // 1000)
+    n = len(mono) // hop
+    if n < 2:
+        return None
+    frames = mono[: n * hop].reshape(n, hop).astype(np.float64)
+    db = 20 * np.log10(np.sqrt((frames**2).mean(axis=1)) + 1e-9)
+    on = db > db.max() + STRAY_SILENT_DB
+    segs, start = [], None
+    for i, v in enumerate([*on, False]):
+        if v and start is None:
+            start = i
+        elif not v and start is not None:
+            segs.append((start, i))
+            start = None
+        if len(segs) == 2:
+            break
+    if len(segs) < 2:
+        return None
+    burst = (segs[0][1] - segs[0][0]) * STRAY_FRAME_MS
+    gap = (segs[1][0] - segs[0][1]) * STRAY_FRAME_MS
+    if not any(burst <= b and gap >= g for b, g in STRAY_RULES):
+        return None
+    words = text.split()
+    upto = next((i + 1 for i, w in enumerate(words) if _PAUSE_MARK.search(w)), len(words))
+    if upto <= burst / STRAY_SYLLABLE_MS:
+        return None
+    return segs[1][0] * hop
 
 
 def voice_edges(mono: np.ndarray, sr: int) -> tuple[int, int] | None:
@@ -256,6 +299,10 @@ def trim(req: TrimReq, cas: CAS) -> TrimRes:
         return TrimRes(audio_key=req.audio_key, dur_ms=total, lead_ms=0, tail_ms=0)
     pad = sr * req.pad_ms // 1000
     a, b = max(0, edges[0] - pad), min(len(mono), edges[1] + pad)
+    if req.text:
+        line = stray_lead(mono, sr, req.text)
+        if line is not None:
+            a = max(a, line - pad)
     if a == 0 and b == len(mono):
         return TrimRes(audio_key=req.audio_key, dur_ms=total, lead_ms=0, tail_ms=0)
     out = cas.tmp_path(".wav")

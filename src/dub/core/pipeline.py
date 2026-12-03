@@ -852,8 +852,8 @@ async def run_job(
                 log(f"      {fact.split('.')[1].replace('_', ' ')} unavailable: {str(e)[:160]}")
             return best
         trim: TrimRes = await cx.local(
-            "audio.trim", media_ops.trim, TrimReq(audio_key=take.audio_key), TrimRes,
-            subject=u.id,
+            "audio.trim", media_ops.trim, TrimReq(audio_key=take.audio_key, text=text),
+            TrimRes, subject=u.id,
         )  # fmt: skip
         res, words_r = await qa_take(u, trim.audio_key, text)
         if res.passed or res.score > best[0].score:
@@ -1106,8 +1106,8 @@ async def run_job(
                     subject=u.id,
                 )
                 trimmed: TrimRes = await cx.local(
-                    "audio.trim", media_ops.trim, TrimReq(audio_key=take.audio_key), TrimRes,
-                    subject=u.id,
+                    "audio.trim", media_ops.trim, TrimReq(audio_key=take.audio_key, text=text),
+                    TrimRes, subject=u.id,
                 )  # fmt: skip
                 if inline_qa and not stale(u, tr, text):
                     await qa_take(u, trimmed.audio_key, text)
@@ -1511,7 +1511,7 @@ async def run_job(
                     take_trim: TrimRes = await cx.local(
                         "audio.trim",
                         media_ops.trim,
-                        TrimReq(audio_key=take.audio_key),
+                        TrimReq(audio_key=take.audio_key, text=text),
                         TrimRes,
                         subject=u.id,
                     )
@@ -3030,8 +3030,8 @@ async def _self_refs(
         )  # fmt: skip
         synth: SynthRes = await cx.call("tts.synthesize", req, subject=subject)
         tr: TrimRes = await cx.local(
-            "audio.trim", media_ops.trim, TrimReq(audio_key=synth.audio_key), TrimRes,
-            subject=subject,
+            "audio.trim", media_ops.trim, TrimReq(audio_key=synth.audio_key, text=text),
+            TrimRes, subject=subject,
         )  # fmt: skip
         c16: AudioRes = await cx.local(
             "audio.to_mono16k", media_ops.to_mono16k, AudioReq(audio_key=tr.audio_key),
