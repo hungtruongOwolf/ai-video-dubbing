@@ -8,10 +8,13 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+import time
+import urllib.error
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from dub import laptop
 from dub.contracts.v1 import HardsubCue, Word
@@ -287,6 +290,28 @@ def _pod_in_background(opts: RunOptions, ws: Workspace, log) -> Future:
     return fut
 
 
+NETWORK_PATIENCE_S = 15 * 60  # the laptop's network may drop (Wi-Fi, sleep): the pod goes on
+
+
+def patient(call: Callable, log: Callable[[str], None], limit_s: float = NETWORK_PATIENCE_S,
+            sleep: Callable[[float], None] = time.sleep) -> Any:  # fmt: skip
+    """`call()`, tried again while the laptop cannot reach the pod (2026-12-04: a 20-minute
+    job finished on the pod while the laptop's network was down for a minute, and `dub run`
+    died at its next poll). Errors the pod answered with are not network errors."""
+    t0 = time.monotonic()
+    wait = 5.0
+    while True:
+        try:
+            return call()
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
+            if time.monotonic() - t0 > limit_s:
+                raise
+            log(f"[laptop] the pod cannot be reached ({type(e).__name__}): trying again in "
+                f"{wait:.0f} s")  # fmt: skip
+            sleep(wait)
+            wait = min(60.0, wait * 2)
+
+
 def _run_remote(
     opts: RunOptions,
     ws: Workspace,
@@ -343,7 +368,7 @@ def _run_remote(
         threading.Thread(target=send_hardsubs, daemon=True).start()
     seen = 0
     while True:
-        job = dubd.job(job_id, wait=20, seen=seen, bundle=True)
+        job = patient(lambda seen=seen: dubd.job(job_id, wait=20, seen=seen, bundle=True), log)
         for line in job["log"][seen:]:
             log(f"[pod] {line}")
         seen = len(job["log"])
@@ -353,7 +378,7 @@ def _run_remote(
         raise RuntimeError(f"job failed on the pod: {job['error']}")
     r = job["result"]
     job_dir = ws.job_dir(r["job_dir"])
-    files = job.get("files") or dubd.bundle(job_id)
+    files = job.get("files") or patient(lambda: dubd.bundle(job_id), log)
     for name, text in files.items():
         if not name.startswith("subs:"):
             (job_dir / name).write_text(text, encoding="utf-8")
@@ -368,7 +393,9 @@ def _run_remote(
     dub_audio = None
     if r.get("dub_m4a_key"):
         log("[laptop] downloading the dubbed audio")
-        dub_audio = dubd.download(f"/cas/{r['dub_m4a_key']}", job_dir / "dub.m4a")
+        dub_audio = patient(
+            lambda: dubd.download(f"/cas/{r['dub_m4a_key']}", job_dir / "dub.m4a"), log
+        )
     return RunOutput(
         job_id=r["job_dir"], job_dir=job_dir, src_lang=r["src_lang"], tgt_lang=r["tgt_lang"],
         dub_audio=dub_audio, tgt_srt=tgt_srt, src_srt=src_srt, tiles=r.get("tiles", []),

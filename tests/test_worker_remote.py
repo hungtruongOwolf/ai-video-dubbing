@@ -1018,3 +1018,26 @@ def test_a_run_that_needs_the_cache_rents_with_the_volume_only(tmp_path):
     assert "re-render" in needs_cache(ws, opts)
     assert "series" in needs_cache(ws, RunOptions(video=tmp_path / "other.mp4", tgt="vi",
                                                   series="Phim A"))  # fmt: skip
+
+
+def test_the_laptop_waits_out_a_network_drop_but_not_an_error_of_the_pod():
+    import urllib.error
+
+    from dub.runner import patient
+
+    calls = []
+
+    def flaky():
+        calls.append(1)
+        if len(calls) < 3:
+            raise urllib.error.URLError("getaddrinfo failed")
+        return "ok"
+
+    slept: list[float] = []
+    assert patient(flaky, lambda _: None, sleep=slept.append) == "ok" and slept == [5.0, 10.0]
+
+    def refused():
+        raise remote.RemoteError("HTTP 404: no such job")
+
+    with pytest.raises(remote.RemoteError):  # the pod answered: not a network drop
+        patient(refused, lambda _: None, sleep=slept.append)
