@@ -635,8 +635,16 @@ def make_handler(srv: DubServer):
     return Handler
 
 
+class _Server(ThreadingHTTPServer):
+    # M19: socketserver's listen backlog is 5, and a voicing pass sends dozens of calls at
+    # once (back-checks, language checks). At the start of the drama's voicing (2026-12-03) a
+    # back-check found the worker "down" (its connection closed without a response) though the
+    # process ran on, and waited 5 s; an overflowing backlog does that on Linux (not proven)
+    request_queue_size = 256
+
+
 def serve(srv: DubServer, host: str = "0.0.0.0", port: int = 8000) -> ThreadingHTTPServer:
-    httpd = ThreadingHTTPServer((host, port), make_handler(srv))
+    httpd = _Server((host, port), make_handler(srv))
     httpd.daemon_threads = True
     return httpd
 

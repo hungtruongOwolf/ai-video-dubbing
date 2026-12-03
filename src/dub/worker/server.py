@@ -412,8 +412,16 @@ def make_handler(state: WorkerState):
     return Handler
 
 
+class _Server(ThreadingHTTPServer):
+    # M19: socketserver's listen backlog is 5, and a voicing pass sends dozens of calls at
+    # once (back-checks, language checks). At the start of the drama's voicing (2026-12-03) a
+    # back-check found the worker "down" (its connection closed without a response) though the
+    # process ran on, and waited 5 s; an overflowing backlog does that on Linux (not proven)
+    request_queue_size = 256
+
+
 def serve(state: WorkerState, host: str, port: int) -> ThreadingHTTPServer:
-    server = ThreadingHTTPServer((host, port), make_handler(state))
+    server = _Server((host, port), make_handler(state))
     server.daemon_threads = True
     return server
 
