@@ -213,6 +213,33 @@ def run_video(opts: RunOptions, ws: Workspace, log: Callable[[str], None] = prin
 _POD_LOCK = threading.Lock()
 
 
+def _known_audio_key(ws: Workspace, video: Path) -> str | None:
+    """The audio key of a video read before (sources.json), without reading it again."""
+    try:
+        entry = json.loads((ws.root / "sources.json").read_text(encoding="utf-8")).get(
+            str(video.resolve())
+        )
+        st = video.stat()
+    except (OSError, json.JSONDecodeError):
+        return None
+    if entry and entry.get("size") == st.st_size and entry.get("mtime_ns") == st.st_mtime_ns:
+        return entry.get("audio_key")
+    return None
+
+
+def needs_cache(ws: Workspace, opts: RunOptions) -> str | None:
+    """Why this run wants a pod with the network volume, or None (any data center will do).
+    A series keeps its actors there; a re-render of corrected lines needs the translation the
+    corrections were made on, which is in the volume's cache (a pod elsewhere computes the
+    video again, and on another GPU the separation's bits, hence every key after it, differ)."""
+    if opts.series:
+        return f"the series {opts.series!r} keeps its actors on the volume"
+    key = _known_audio_key(ws, opts.video)
+    if key and EditStore.for_job(ws.root, key, opts.tgt).all():
+        return "a re-render of corrected lines uses the volume's cache"
+    return None
+
+
 def _pod_in_background(opts: RunOptions, ws: Workspace, log) -> Future:
     """The running pod, or a new one being rented, as a future (see `_run_remote`)."""
     from dub import remote
@@ -221,7 +248,17 @@ def _pod_in_background(opts: RunOptions, ws: Workspace, log) -> Future:
         with _POD_LOCK:  # several target languages at once: one pod, not one each
             state = remote.PodState.load(ws.root)
             cfg_dir = opts.config_dir or default_config_dir()
-            if state is not None and remote.Dubd(state.url, state.token).health():
+            need = needs_cache(ws, opts)
+            health = remote.Dubd(state.url, state.token).health() if state else None
+            if state is not None and health and need and not state.volume:
+                if health.get("jobs_running"):
+                    log(f"[laptop] warning: {need}, but the running pod has no volume and is "
+                        "busy: going on without the cache")  # fmt: skip
+                    return state
+                log(f"[laptop] {need}: the running pod has no volume; renting one with it")
+                remote.pod_down(ws.root, log)
+                state, health = None, None
+            if state is not None and health:
                 if state.ref == "dev":  # a dubd started by hand runs the checkout it is in
                     return state
                 # a pod on older code ran a whole round of measurements on it (the fix being
@@ -237,9 +274,12 @@ def _pod_in_background(opts: RunOptions, ws: Workspace, log) -> Future:
                     "updating it (dub up)")  # fmt: skip
             else:
                 log("[laptop] no running pod: starting one (dub up) while the video is read")
+            if need:
+                log(f"[laptop] {need}: a pod with the volume only")
             return remote.pod_up(
-                remote.PodConfig.load(cfg_dir), ws.root, cfg_dir.parent, log=log, until="dubd"
-            )
+                remote.PodConfig.load(cfg_dir), ws.root, cfg_dir.parent, log=log, until="dubd",
+                anywhere=need is None,
+            )  # fmt: skip
 
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pod-up")
     fut = pool.submit(get)

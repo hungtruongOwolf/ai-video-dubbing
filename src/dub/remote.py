@@ -443,17 +443,18 @@ def git_ref(repo_root: Path) -> str:
     return head
 
 
-def placements(cfg: PodConfig, gpus: list[str]) -> list[tuple[str, bool]]:
+def placements(cfg: PodConfig, gpus: list[str], anywhere: bool = True) -> list[tuple[str, bool]]:
     """(GPU, with the network volume) in the order they are tried: the fast GPUs where the
-    volume is, then anywhere without it (PodConfig.anywhere), then the slow ones likewise."""
+    volume is, then anywhere without it (PodConfig.anywhere), then the slow ones likewise.
+    `anywhere` False: with the volume only (a run that needs its cache)."""
     fast = [g for g in gpus if g not in cfg.slow_gpus]
     slow = [g for g in gpus if g in cfg.slow_gpus]
-    if not cfg.volume_id or cfg.force_anywhere:
+    if not cfg.volume_id or (cfg.force_anywhere and anywhere):
         return [(g, False) for g in fast + slow]
     out: list[tuple[str, bool]] = []
     for group in (fast, slow):
         out += [(g, True) for g in group]
-        out += [(g, False) for g in group] if cfg.anywhere else []
+        out += [(g, False) for g in group] if cfg.anywhere and anywhere else []
     return out
 
 
@@ -517,6 +518,7 @@ def pod_up(
     log: Callable[[str], None] = print,
     wait_minutes: float = 45,
     until: str = "ready",
+    anywhere: bool = True,
 ) -> PodState:
     """Rent (or reuse) the pod and wait for it: `until="ready"` waits for every worker to load
     its models (`dub up`); `until="dubd"` returns as soon as the pod server answers, so that a
@@ -557,7 +559,8 @@ def pod_up(
             )
         pod, (gpu, volume) = create_with_retry(
             api, lambda p: pod_body(cfg, p[0], ref, token, has_secret, has_hf, p[1]),
-            placements(cfg, gpus or cfg.gpus), cfg.capacity_wait_minutes, cfg.capacity_retry_s,
+            placements(cfg, gpus or cfg.gpus, anywhere), cfg.capacity_wait_minutes,
+            cfg.capacity_retry_s,
             log, label=_placement,
         )  # fmt: skip
         state = PodState(

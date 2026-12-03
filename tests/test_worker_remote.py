@@ -991,3 +991,30 @@ def test_no_gpu_in_stock_tries_the_list_again_until_one_is():
     with pytest.raises(remote.RemoteError, match="401"):  # not a stock problem: at once
         remote.create_with_retry(Broken(), lambda g: {"gpu": g}, ["A"], 15, 60,
                                  log=lambda _: None, sleep=lambda s: None)  # fmt: skip
+
+
+def test_a_run_that_needs_the_cache_rents_with_the_volume_only(tmp_path):
+    from dub.runner import RunOptions, needs_cache
+    from dub.store import Workspace
+
+    cfg = remote.PodConfig(image="img", gpus=["A", "L4"], volume_id="vol1",
+                           data_center="EU-RO-1", slow_gpus=["L4"])  # fmt: skip
+    assert remote.placements(cfg, cfg.gpus, anywhere=False) == [("A", True), ("L4", True)]
+    cfg.force_anywhere = True  # dub up --anywhere does not override a run's need
+    assert remote.placements(cfg, cfg.gpus, anywhere=False) == [("A", True), ("L4", True)]
+
+    ws = Workspace.open(tmp_path / "ws")
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"x")
+    st = video.stat()
+    key = "a" * 32 + ".m4a"
+    (ws.root / "sources.json").write_text(json.dumps({str(video.resolve()): {
+        "size": st.st_size, "mtime_ns": st.st_mtime_ns, "audio_key": key, "v": 2}}))  # fmt: skip
+    opts = RunOptions(video=video, tgt="vi")
+    assert needs_cache(ws, opts) is None  # a first dub: any data center
+    from dub.edits import EditStore
+
+    EditStore.for_job(ws.root, key, "vi").add("u1", "text", "Xin chào.")
+    assert "re-render" in needs_cache(ws, opts)
+    assert "series" in needs_cache(ws, RunOptions(video=tmp_path / "other.mp4", tgt="vi",
+                                                  series="Phim A"))  # fmt: skip
