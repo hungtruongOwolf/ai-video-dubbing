@@ -591,7 +591,7 @@ def wait_ready(
         elif not last:
             last = "booting"
             log("[up] waiting for the pod to boot (first boot installs envs and models)")
-        time.sleep(10)
+        time.sleep(2)  # a health check is one small request; 10 s cost ~5 s a start (M19)
     raise RemoteError(f"pod not ready after {wait_minutes:.0f} min; check `dub status`")
 
 

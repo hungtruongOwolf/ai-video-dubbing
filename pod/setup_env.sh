@@ -27,7 +27,8 @@ done < <(grep '^#uv: [A-Z_]*=' "$REQ" || true)
 
 STAMP="$( (cat "$REQ" "$REPO/pyproject.toml"; echo "$LAYOUT") | sha256sum | cut -c1-16)"
 if [ -f "$VENV/.dub-stamp" ] && [ "$(cat "$VENV/.dub-stamp")" = "$STAMP" ]; then
-  uv pip install --quiet --python "$VENV/bin/python" --no-deps -e "$REPO"
+  # the editable link of our package is in the venv already (the stamp hashes pyproject.toml):
+  # M19, no reinstall on every boot
   echo "[$NAME] up to date"
   exit 0
 fi

@@ -53,9 +53,14 @@ fi
 # 4. the core env runs dubd; worker envs are installed by dubd in the background
 bash "$ROOT/repo/pod/setup_env.sh" core || fail "core env"
 
-# 5. Claude Code CLI for the translation step, only when a subscription token is provided
+# 5. Claude Code CLI for the LLM steps, only when a subscription token is provided. Installed
+# in the background (M19): a new container downloads it every time, and the first LLM call of
+# a job comes minutes after dubd answers; claude_cli waits while the marker file exists.
 if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && ! command -v claude >/dev/null; then
-  curl -fsSL https://claude.ai/install.sh | bash || echo "claude CLI install failed (translation will fail)"
+  export DUB_CLAUDE_INSTALLING=/tmp/claude-installing
+  touch "$DUB_CLAUDE_INSTALLING"
+  ( curl -fsSL https://claude.ai/install.sh | bash > /tmp/claude-install.log 2>&1       || echo "claude CLI install failed (translation will fail)" >> /tmp/claude-install.log
+    rm -f "$DUB_CLAUDE_INSTALLING" ) &
 fi
 unset ANTHROPIC_API_KEY  # never bill an API key instead of the subscription
 

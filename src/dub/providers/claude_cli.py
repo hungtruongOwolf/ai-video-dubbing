@@ -28,6 +28,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from collections.abc import Callable
 from typing import Any, Literal
 
@@ -612,6 +613,22 @@ def default_runner(cmd: list[str], stdin: str, env: dict[str, str], timeout: flo
     )
 
 
+INSTALL_WAIT_S = 300
+
+
+def _installed_claude() -> str | None:
+    """On a pod the CLI installs in the background while dubd starts (pod/bootstrap.sh): wait
+    while its marker file exists, then look again."""
+    marker = os.environ.get("DUB_CLAUDE_INSTALLING")
+    if not marker:
+        return None
+    deadline = time.monotonic() + INSTALL_WAIT_S
+    while os.path.exists(marker) and time.monotonic() < deadline:
+        time.sleep(1)
+    return shutil.which("claude", path=os.pathsep.join(
+        [os.path.expanduser("~/.local/bin"), os.environ.get("PATH", "")]))  # fmt: skip
+
+
 class ClaudeCLI:
     runner: Runner = staticmethod(default_runner)
 
@@ -718,7 +735,7 @@ class ClaudeCLI:
 
     # -- one CLI call
     def build_cmd(self, system: str, schema: dict[str, Any], params: dict[str, Any]) -> list[str]:
-        exe = shutil.which("claude") or "claude"
+        exe = shutil.which("claude") or _installed_claude() or "claude"
         return [
             exe,
             "-p",
