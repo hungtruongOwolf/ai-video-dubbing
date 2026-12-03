@@ -527,6 +527,14 @@ async def run_job(
     if phase_a_done:
         phase_a_done()
 
+    def lid_ok() -> bool:
+        """The source ASR detects the language (PhoWhisper, Kotoba force theirs)."""
+        try:
+            pid = cx.router.route("asr.transcribe", dict(cx.facts)).chain[0]
+        except Exception:  # noqa: BLE001 - no ASR: no accent check
+            return False
+        return not cx.params_for(cfg.providers[pid], "asr.transcribe").get("language")
+
     # ---------------------------------------------------------------- Barrier: context pass
     stage("[4/7] reading the whole script: summary, glossary, cast sheet")
     # Meanwhile, each voice is calibrated: how much silence its takes carry (see below).
@@ -537,15 +545,115 @@ async def run_job(
         if not spec.subs_only and not spec.confirm_cast
         else None
     )
-    sheet: ContextSheet = await cx.call(
-        "mt.context",
-        ContextReq(src_lang=src_lang, tgt_lang=spec.tgt_lang, units=base_units, voices=diar.voices),
-    )
+    vc = cfg.dub.voice
+    style_by = vc.style_by if line_emotion or vc.style_by == "prosody" else "prosody"
+
+    async def delivery_refs(bank: RefBank) -> tuple[list[VoiceRef], dict[str, VoiceRef]]:
+        """The delivery pool's clean clips, and the clip each line is voiced from."""
+        st = await _clean_styles(cx, bank, src_lang, src_lp.joiner) if (
+            bank.styles and vc.emotion_refs) else []  # fmt: skip
+        lr = _line_refs(
+            voiced, bank, st, line_prosody,
+            emotion_ops.centred({k: v for k, (v, _) in line_emotion.items()},
+                                {u.id: u.speaker for u in voiced}),
+            style_by, vc.style_margin, vc.style_margin_rel,
+        )  # fmt: skip
+        return st, lr
+
+    # Engines that copy the reference's language (OmniVoice): a reference in the target
+    # language per clip, built while the LLM works (it leaves the GPU free); voicing waits for
+    # it. `genders`: the cast sheet's, or a future of them (the self-references start before
+    # the script reading ends; only their last check needs the genders).
+    line_label: dict[str, str] = {}  # line -> its clear emotion, for its reference (M16)
+
+    def launch_self_refs(
+        refs: RefBank, line_refs: dict[str, VoiceRef], genders: dict[str, str] | asyncio.Future
+    ) -> asyncio.Task | None:
+        if not (vc.self_ref and not spec.subs_only):
+            return None
+        used = {r.speaker for r in refs.refs if any(u.speaker == r.speaker for u in voiced)}
+        clips = [r for r in refs.refs if r.speaker in used]
+        seen = {r.audio_key for r in clips}
+        for r in line_refs.values():
+            if r.audio_key not in seen:
+                seen.add(r.audio_key)
+                clips.append(r)
+        clip_emotion: dict[str, str] = {}
+        if vc.self_ref_emotion and tgt_lp.self_ref_emotion and line_emotion:
+            main_keys = {r.audio_key for r in refs.refs}
+            for r in clips:
+                if r.audio_key in main_keys or r.unit_id not in line_emotion:
+                    continue
+                lab, p = emotion_ops.top(line_emotion[r.unit_id][1], emotion_labels)
+                if lab in tgt_lp.self_ref_emotion and p >= emotion_ops.CLEAR_P:
+                    clip_emotion[r.audio_key] = lab
+        line_needs: dict[str, set[str]] = {}
+        if vc.self_ref_emotion and vc.self_ref_emotion_lines and tgt_lp.self_ref_emotion:
+            for u in voiced:
+                if u.id not in line_emotion:
+                    continue
+                lab, p = emotion_ops.top(line_emotion[u.id][1], emotion_labels)
+                clip = line_refs.get(u.id) or refs.for_speaker(u.speaker)
+                if lab in tgt_lp.self_ref_emotion and p >= emotion_ops.CLEAR_P and clip:
+                    line_label[u.id] = lab
+                    line_needs.setdefault(clip.audio_key, set()).add(lab)
+        return asyncio.create_task(
+            _self_refs(
+                cx,
+                refs,
+                clips,
+                tgt_lp,
+                spec.tgt_lang,
+                lid_ok(),
+                genders,
+                log,
+                clip_emotion,
+                emotion_labels,
+                line_needs,
+            )  # fmt: skip
+        )
+
+    # M19: the audition changes a speaker's reference only when it has other clips to try. With
+    # none (voice.audition 1) the references are final now, so the delivery clips and the
+    # self-references (GPU) are built beside the script reading (LLM), not after it: on the
+    # drama the GPU sat ~9% busy for ~120 s there, and voicing then waited 74 s for the
+    # self-references. The same calls with the same requests: the same references.
+    early = calib is not None and not refs.alternates
+    cast_genders: asyncio.Future = asyncio.get_running_loop().create_future()
+    early_voices: asyncio.Task | None = None
+    self_task: asyncio.Task | None = None
+    if early:
+
+        async def voices_now() -> tuple[list[VoiceRef], dict[str, VoiceRef], asyncio.Task | None]:
+            st, lr = await delivery_refs(refs)
+            return st, lr, launch_self_refs(refs, lr, cast_genders)
+
+        early_voices = asyncio.create_task(voices_now())
+
+    async def drop_early() -> None:
+        """A job ending here (or run again) leaves nothing running behind it."""
+        cast_genders.cancel()
+        for t in (calib, early_voices):
+            if t is not None:
+                t.cancel()
+        if early_voices is not None and early_voices.done() and not early_voices.cancelled():
+            if early_voices.exception() is None and (t := early_voices.result()[2]) is not None:
+                t.cancel()
+
+    try:
+        sheet: ContextSheet = await cx.call(
+            "mt.context",
+            ContextReq(src_lang=src_lang, tgt_lang=spec.tgt_lang, units=base_units,
+                       voices=diar.voices),
+        )  # fmt: skip
+    except BaseException:
+        await drop_early()
+        raise
     sheet = edits_ops.apply_cast(sheet, edits)  # the user's corrections win
+    cast_genders.set_result({c.id: c.gender for c in sheet.cast.speakers})
     finer = None if speaker_stats.get("applied") else _finer_diarization(cx, sheet, spec)
     if finer is not None:  # one voice holds several people: cluster again, finer (once)
-        if calib is not None:
-            calib.cancel()
+        await drop_early()
         merged = ", ".join(f"{s.id} ({s.characters})" for s in sheet.cast.speakers
                            if s.characters > 1)  # fmt: skip
         log(f"      the cast sheet finds several people under one voice: {merged}; "
@@ -573,19 +681,10 @@ async def run_job(
             )
             + (f", silence pad {a.pad_ms} ms" if a.pad_ms else "")
         )
-    styles = (
-        await _clean_styles(cx, refs, src_lang, src_lp.joiner)
-        if refs.styles and cfg.dub.voice.emotion_refs
-        else []
-    )
-    vc = cfg.dub.voice
-    style_by = vc.style_by if line_emotion or vc.style_by == "prosody" else "prosody"
-    line_refs = _line_refs(
-        voiced, refs, styles, line_prosody,
-        emotion_ops.centred({k: v for k, (v, _) in line_emotion.items()},
-                            {u.id: u.speaker for u in voiced}),
-        style_by, vc.style_margin, vc.style_margin_rel,
-    )  # fmt: skip
+    if early_voices is not None:
+        styles, line_refs, self_task = await early_voices
+    else:
+        styles, line_refs = await delivery_refs(refs)
     if styles:
         n_style = sum(1 for u in voiced if u.id in line_refs)
         log(
@@ -655,14 +754,6 @@ async def run_job(
         if res.passed or res.score > best[0].score:
             return (res, take, trim, words_r)
         return best
-
-    def lid_ok() -> bool:
-        """The source ASR detects the language (PhoWhisper, Kotoba force theirs)."""
-        try:
-            pid = cx.router.route("asr.transcribe", dict(cx.facts)).chain[0]
-        except Exception:  # noqa: BLE001 - no ASR: no accent check
-            return False
-        return not cx.params_for(cfg.providers[pid], "asr.transcribe").get("language")
 
     async def qa_take(u: Unit, audio_key: str, text: str) -> tuple[qa_ops.QaResult, list[Word]]:
         """Back-check ASR + speaker embedding of one take, judged against the QA limits."""
@@ -912,55 +1003,11 @@ async def run_job(
             except Exception as e:  # noqa: BLE001 - the voicing pass redoes it and reports
                 log(f"      voicing ahead of {u.id} failed: {e}")
 
-    # Engines that copy the reference's language (OmniVoice): a reference in the target
-    # language per clip, built while the script is translated (the LLM leaves the GPU free);
-    # voicing waits for it.
+    # The self-references (the launch is in launch_self_refs): started beside the script
+    # reading when the references were final by then (M19), else here, beside the translation.
     self_refs = SelfRefs({}, [])
-    self_task: asyncio.Task | None = None
-    line_label: dict[str, str] = {}  # line -> its clear emotion, for its reference (M16)
-    if vc.self_ref and not spec.subs_only:
-        used = {r.speaker for r in refs.refs if any(u.speaker == r.speaker for u in voiced)}
-        clips = [r for r in refs.refs if r.speaker in used]
-        seen = {r.audio_key for r in clips}
-        for r in line_refs.values():
-            if r.audio_key not in seen:
-                seen.add(r.audio_key)
-                clips.append(r)
-        genders = {c.id: c.gender for c in sheet.cast.speakers}
-        clip_emotion: dict[str, str] = {}
-        if vc.self_ref_emotion and tgt_lp.self_ref_emotion and line_emotion:
-            main_keys = {r.audio_key for r in refs.refs}
-            for r in clips:
-                if r.audio_key in main_keys or r.unit_id not in line_emotion:
-                    continue
-                lab, p = emotion_ops.top(line_emotion[r.unit_id][1], emotion_labels)
-                if lab in tgt_lp.self_ref_emotion and p >= emotion_ops.CLEAR_P:
-                    clip_emotion[r.audio_key] = lab
-        line_needs: dict[str, set[str]] = {}
-        if vc.self_ref_emotion and vc.self_ref_emotion_lines and tgt_lp.self_ref_emotion:
-            for u in voiced:
-                if u.id not in line_emotion:
-                    continue
-                lab, p = emotion_ops.top(line_emotion[u.id][1], emotion_labels)
-                clip = line_refs.get(u.id) or refs.for_speaker(u.speaker)
-                if lab in tgt_lp.self_ref_emotion and p >= emotion_ops.CLEAR_P and clip:
-                    line_label[u.id] = lab
-                    line_needs.setdefault(clip.audio_key, set()).add(lab)
-        self_task = asyncio.create_task(
-            _self_refs(
-                cx,
-                refs,
-                clips,
-                tgt_lp,
-                spec.tgt_lang,
-                lid_ok(),
-                genders,
-                log,
-                clip_emotion,
-                emotion_labels,
-                line_needs,
-            )  # fmt: skip
-        )
+    if not early:
+        self_task = launch_self_refs(refs, line_refs, {c.id: c.gender for c in sheet.cast.speakers})
 
     async def self_refs_ready() -> None:
         nonlocal self_refs, self_task
@@ -2898,7 +2945,7 @@ async def _self_refs(
     lp: Langpack,
     lang: str,
     lid: bool,
-    genders: dict[str, str],
+    genders: dict[str, str] | asyncio.Future,
     log: Callable[[str], None],
     clip_emotion: dict[str, str] | None = None,
     emotion_labels: list[str] | None = None,
@@ -3036,7 +3083,6 @@ async def _self_refs(
         groups.append(list(by_lab.values()))
     step = max(0, vc.self_ref_rounds)
     voiced: dict[tuple[int, int], selfref_ops.Candidate] = {}
-    sexed = any(genders.get(r.speaker) in selfref_ops.GENDERS for r in clips)
     unchecked: set[str] = set()  # checks a round could not make (logged once)
 
     def unchecked_once(what: str, e: Exception) -> None:
@@ -3076,8 +3122,11 @@ async def _self_refs(
             except (RoutingError, ProviderError) as e:
                 unchecked_once("emotion of the takes not measured", e)
 
-        # gender: every candidate of the round in one call of the voice classifier (a span each)
-        if sexed:
+        # gender: every candidate of the round in one call of the voice classifier (a span each).
+        # The cast sheet's genders may still be coming (the self-references start beside the
+        # script reading): this is the first step that needs them.
+        cast = genders if isinstance(genders, dict) else await genders
+        if any(cast.get(r.speaker) in selfref_ops.GENDERS for r in clips):
             try:
                 whole: JoinRes = await cx.local(
                     "audio.join", selfref_ops.join,
@@ -3097,7 +3146,7 @@ async def _self_refs(
         for j, k in order:
             spk = clips[j].speaker
             voiced[(j, k)].failed = selfref_ops.check(
-                voiced[(j, k)], spk, genders.get(spk, "unknown"), tgt, vc.self_ref_lid_min,
+                voiced[(j, k)], spk, cast.get(spk, "unknown"), tgt, vc.self_ref_lid_min,
                 vc.self_ref_cer_max, vc.self_ref_margin_min,
             )  # fmt: skip
 
