@@ -119,6 +119,12 @@ class PodConfig:
     # the 38-minute drama 985 s, the RTX PRO 4500 623 s, at $0.69 against $0.72 an hour)
     slow_gpus: list[str] = field(default_factory=list)
     force_anywhere: bool = False  # dub up --anywhere: without the volume even when free
+    # M19: the software (uv, its cache, the envs, the models, the code) on the volume (True)
+    # or on the pod's own disk, installed at boot like a pod in any data center (False), the
+    # volume then holding the workspace only. 2026-12-04: the envs' package cache filled the
+    # 100 GB volume (uv-cache 47 GB, envs 18, models 17, the workspace 10) and no pod booted;
+    # a cold boot on a pod's own disk took 280 s against 344-611 s from the volume.
+    software_on_volume: bool = True
 
     @classmethod
     def load(cls, config_dir: Path) -> PodConfig:
@@ -139,6 +145,7 @@ class PodStuck(RemoteError):
     """The pod never answered: its boot hung (a download that never ends)."""
 
 
+LOCAL_ROOT = "/root/dub"  # the software on the pod's own disk (PodConfig.software_on_volume)
 ANSWER_MINUTES = 15  # a boot answers in 1-8 minutes (a cold one in any data center: ~5)
 
 
@@ -516,9 +523,15 @@ def pod_body(
         body["mounts"] = {"network": [{"volumeId": cfg.volume_id, "path": "/workspace"}]}
         if cfg.data_center:
             body["dataCenterIds"] = [cfg.data_center]
+        if not cfg.software_on_volume:  # the workspace on the volume, the rest on the pod
+            env["DUB_ROOT"] = LOCAL_ROOT
+            env["DUB_VOLUME_WS"] = "/workspace/dub/ws"
+            body["disk"] = max(cfg.container_disk_gb, cfg.anywhere_disk_gb)
     else:  # any data center: the envs, models and workspace on the pod's own disk
         body["disk"] = max(cfg.container_disk_gb, cfg.anywhere_disk_gb)
         env["DUB_NO_VOLUME"] = "1"
+        if not cfg.software_on_volume:
+            env["DUB_ROOT"] = LOCAL_ROOT
     return body
 
 

@@ -4,6 +4,11 @@
 set -uo pipefail
 ROOT=${DUB_ROOT:-/workspace/dub}
 mkdir -p "$ROOT"/bin "$ROOT"/logs "$ROOT"/envs
+# M19 (PodConfig.software_on_volume false): the software on the pod's own disk (ROOT), the
+# workspace on the network volume: ws is a link to it, so every path under ROOT stays the same
+if [ -n "${DUB_VOLUME_WS:-}" ] && [ ! -e "$ROOT/ws" ]; then
+  mkdir -p "$DUB_VOLUME_WS" && ln -s "$DUB_VOLUME_WS" "$ROOT/ws"
+fi
 # (the re-executed copy below is already logged by the first one)
 [ -n "${DUB_BOOTSTRAP_FROM_REPO:-}" ] || exec > >(tee -a "$ROOT/logs/bootstrap.log") 2>&1
 echo "== bootstrap $(date -u +%FT%TZ) pod=${RUNPOD_POD_ID:-local} ref=${DUB_REF:-main}"

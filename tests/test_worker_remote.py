@@ -1055,3 +1055,21 @@ def test_the_boot_download_is_bounded_and_a_pod_that_never_answers_is_given_up(m
     with pytest.raises(remote.PodStuck, match="did not answer in 15 min"):
         remote.wait_ready(state, lambda _: None, wait_minutes=45)
     assert 15 * 60 < clock[0] < 16 * 60  # given up at 15 minutes, not 45
+
+
+def test_the_software_can_live_on_the_pods_own_disk_and_the_workspace_on_the_volume():
+    from dub import exp
+
+    cfg = remote.PodConfig(image="img", gpus=["A"], volume_id="vol1", data_center="EU-RO-1",
+                           software_on_volume=False)  # fmt: skip
+    body = remote.pod_body(cfg, "A", "abc123", "tok", claude_secret=False)
+    assert body["mounts"]["network"][0]["volumeId"] == "vol1" and body["disk"] == 150
+    assert body["env"]["DUB_ROOT"] == "/root/dub"
+    assert body["env"]["DUB_VOLUME_WS"] == "/workspace/dub/ws"
+    anywhere = remote.pod_body(cfg, "A", "abc123", "tok", claude_secret=False, volume=False)
+    assert anywhere["env"]["DUB_ROOT"] == "/root/dub" and "DUB_VOLUME_WS" not in anywhere["env"]
+    cfg.software_on_volume = True  # as before: everything under /workspace/dub
+    assert "DUB_ROOT" not in remote.pod_body(cfg, "A", "abc123", "tok", claude_secret=False)["env"]
+    cmd = exp.start_command("experiments/x.py", [], "/root/dub/logs/x.log", "/root/dub")
+    assert cmd.startswith("cd /root/dub/repo && DUB_EXP_DATA=/root/dub/experiments")
+    assert "/root/dub/repo" in exp.put_command("results/x.json", "/root/dub")

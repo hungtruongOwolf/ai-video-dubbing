@@ -100,8 +100,9 @@ def test_exp_starts_in_the_background_follows_the_log_and_fetches():
                           ["results/x.json"], __import__("pathlib").Path("out"), log=said.append,
                           poll_s=0)  # fmt: skip
     assert code == 0 and dubd.got == [("/cas/abc123.json", "x.json")]
-    start = api.cmds[0]
-    assert "nohup bash pod/busy.sh" in start and shlex.quote("../ws/jobs/a b") in start
+    assert "DUB_ROOT" in api.cmds[0]  # where the pod's code is asked first
+    start = next(c for c in api.cmds if "busy.sh" in c)
+    assert start.startswith("cd /workspace/dub/repo") and "nohup bash pod/busy.sh" in start and shlex.quote("../ws/jobs/a b") in start
     assert said.count("measuring 10 lines") == 1 and "A 0.98" in said  # each line once
 
 
