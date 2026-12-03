@@ -40,9 +40,30 @@ from dub.ops.audio_io import read_wav
 _MODELS: dict[tuple, Any] = {}
 _MODELS_LOCK = threading.Lock()
 
+# Speaker turns decoded side by side (M19): the turns split into this many runs of consecutive
+# turns, each run decoded by its own CTranslate2 worker on the same GPU (the workers share one
+# copy of the weights, each on its own CUDA stream). Every turn is decoded on its own either
+# way (condition_on_previous_text off), so this changes the throughput, not the decoding.
+# experiments/turn_asr_parallel.py, the drama's 394 turns (1493 s of speech): one after another
+# 84.5 s (85.7 s again, 8 of 3985 words different: the temperature fallback samples), 2 workers
+# 66.4 s, 3 64.0 s, 4 64.8 s, each within that noise (0-8 words, no word timing moved).
+TURN_WORKERS = 2
 GAP_S = 0.5  # silence between the clips of a batched back-check
 MAX_BATCH_S = 28.0  # a clip longer than this is checked on its own (Whisper's window is 30 s)
 CLIP_MAX_S = 29.5  # a speaker turn decoded in a batch: longer ones are cut into equal pieces
+
+
+def _runs(clips: list, n: int) -> list[list]:
+    """`n` runs of consecutive clips holding about the same length of audio each."""
+    total = sum(c[1] - c[0] for c in clips)
+    out: list[list] = [[]]
+    acc = 0
+    for c in clips:
+        if out[-1] and acc >= total * len(out) / n and len(out) < n:
+            out.append([])
+        out[-1].append(c)
+        acc += c[1] - c[0]
+    return out
 
 
 def _pieces(clip: tuple[int, int] | list[int], max_s: float) -> list[tuple[float, float]]:
@@ -71,7 +92,10 @@ class FasterWhisperASR:
         key = (path, p.get("device", "cuda"), p.get("compute_type", "float16"))
         with _MODELS_LOCK:
             if key not in _MODELS:
-                _MODELS[key] = WhisperModel(path, device=key[1], compute_type=key[2])
+                _MODELS[key] = WhisperModel(
+                    path, device=key[1], compute_type=key[2],
+                    num_workers=TURN_WORKERS if key[1] == "cuda" else 1,
+                )  # fmt: skip
             self.model = _MODELS[key]
 
     def _ready(self, ctx: RunCtx) -> None:
@@ -150,15 +174,33 @@ class FasterWhisperASR:
                 **kw,
             )
         else:
-            segments, info = self.model.transcribe(
-                audio.mean(axis=1),
-                language=lang,
-                word_timestamps=True,
-                vad_filter=bool(p.get("vad_filter", True)) and not req.clips,
-                beam_size=int(p.get("beam_size", 5)),
-                condition_on_previous_text=False,  # fewer runaway repetitions on long files
-                **extra,
-            )
+            mono = audio.mean(axis=1)
+
+            def decode(clip_ts: list[float] | None) -> tuple[list, Any]:
+                kw = {**extra, "clip_timestamps": clip_ts} if clip_ts else extra
+                segs, inf = self.model.transcribe(
+                    mono,
+                    language=lang,
+                    word_timestamps=True,
+                    vad_filter=bool(p.get("vad_filter", True)) and not req.clips,
+                    beam_size=int(p.get("beam_size", 5)),
+                    condition_on_previous_text=False,  # fewer runaway repetitions on long files
+                    **kw,
+                )
+                return list(segs), inf  # decoded here, in this thread
+
+            # an initial prompt conditions only the first window: runs would each get it
+            n = TURN_WORKERS if req.clips and "initial_prompt" not in extra else 1
+            runs = _runs(req.clips, n) if n > 1 and len(req.clips) >= 2 * n else []
+            if len(runs) > 1:
+                from concurrent.futures import ThreadPoolExecutor
+
+                stamps = [[round(t / 1000, 3) for c in r for t in c] for r in runs]
+                with ThreadPoolExecutor(len(runs)) as ex:
+                    parts = list(ex.map(decode, stamps))
+                segments, info = [s for segs, _ in parts for s in segs], parts[0][1]
+            else:
+                segments, info = decode(extra.pop("clip_timestamps", None))
         words: list[Word] = []
         for seg in segments:  # a generator: decoding happens while we iterate
             for w in seg.words or []:

@@ -166,3 +166,131 @@ It saw 100 host cores under a cgroup quota of 21.25 CPUs: every library sized it
 122 CPU-minutes). The workers feeding the GPU starved with the rest: the GPU was 44% busy
 while voicing. Now (dub.core.cpus): CPU steps at once = the quota less a core per model worker
 (15 there), BLAS/OpenMP threads 1 in dubd and quota/workers (1-4) in each model worker.
+
+The fix measured (75b7239, a new pod, the same quota of 21.25 CPUs on 100 cores in sight, fresh
+runs): the container was throttled in 6 and 15 periods over two whole jobs (8.5% of periods
+before). The jobs still took 1354 s (FlashInfer) and 1371 s (without); the CPU steps 0.55-0.75 s
+a call against 0.27 s on the two fastest pods; and FlashInfer still left the TTS lane as busy
+as without it (719 vs 739 s), when alone it voices 3.6x faster. So the CPU was not what held
+the job.
+
+| fresh run, 38-min drama | pod | job s | GPU % | voicing s | audio.trim s/call | TTS lane busy s |
+|---|---|---:|---:|---:|---:|---:|
+| M19 1 GPU | A | 1128 | 66.5 | 342 | 0.27 | 583 |
+| M19e | B | 1219 | 60.1 | 519 | 0.28 | 578 |
+| f5f3aff plain / FlashInfer | C (throttled) | 1459 / 1541 | 48.0 / 38.1 | 667 / 655 | 0.96 | 680 / 809 |
+| 75b7239 FlashInfer / plain | D (quota fixed) | 1354 / 1371 | 42.8 / 53.5 | 547 / 600 | 0.71 / 0.61 | 719 / 739 |
+
+## The network volume on the event loop
+
+What a fresh job does ~15 000 times (one per computed call), measured on pod D with the job's
+own code (`Memo`, `CAS`), 300 times each, one at a time:
+
+| operation | network volume (MooseFS) | container disk |
+|---|---:|---:|
+| store a result (`memo.put`: mkdir, temp file, rename) | 29.4 ms (p95 50.3) | 0.86 ms |
+| look up a result, missing | 3.3 ms (p95 16.0) | 0.08 ms |
+| look up a result, present | 13.6 ms (p95 27.8) | 0.35 ms |
+| does a file exist (`cas.exists`) | 2.1 ms | 0.16 ms |
+
+The job stored every result from its asyncio event loop, the one thread that dispatches every
+worker call, CPU step and LLM call: ~15 000 x ~30 ms is ~450 s of a 1350 s job during which
+nothing new was sent to the GPU workers. A cached re-render looked up its ~15 000 results there
+too (13.6 ms each, ~200 s). Every file a step or a worker writes (a take, a trimmed clip)
+also went through a temp file, a hash read and a rename on the volume. Network round trips
+vary with the volume's load, which also fits the pods' spread (1128 to 1459 s).
+
+The same mistake has a name in every event-loop system (Node's "don't block the event loop",
+asyncio's debug mode warning about slow callbacks), and the HPC answer to small files on a
+parallel file system is the node-local burst buffer: write locally, stage out after. Changed
+(a0d1948):
+
+- **Two tiers** (`dub.store.cas`, `dub.store.memo`): on the pod new files and results go to the
+  container disk (`DUB_LOCAL_STORE=/dub-local`, shared by dubd and the workers); reads look
+  there first, then on the volume.
+- **Stage-out after the job** (`dub.store.tier.persist`), in the background: results without
+  files (transcripts, translations: the LLM calls) always; results with files, files first,
+  only when the job keeps its audio. `dub run` forgets the video's audio once it has the dub
+  (the owner's rule of 2026-12-02), so it no longer writes that audio to the volume only to
+  delete it file by file (the forget of a drama took 322 s). Eval cases keep theirs.
+- **Off the loop**: lookups and stores run in threads (on the volume too, when the tier is off).
+- **The tracer**: each span scanned the whole event list for its sub-lane's name (quadratic
+  over ~20 000 spans); now a set.
+- **A meter**: metrics.json `event_loop` adds up how long the loop was held up.
+- `throughput.local_store: false` (per job) writes to the volume as before, for the A/B.
+
+### Measured (a0d1948, a new pod E, fresh runs of the 38-minute drama)
+
+| | D: 75b7239 plain | E: tier off, plain | E: two tiers, plain | E: two tiers + FlashInfer |
+|---|---:|---:|---:|---:|
+| job | 1371 s | 1092 s | **977 s** | **858 s** |
+| GPU busy | 53.5% | 66.4% | 74.2% | 62.3% |
+| event loop held up, whole job | (~450 s, estimated) | 7.1 s | 5.5 s | 6.8 s |
+| separation ∥ ASR | 159 s | 101 s | 102 s | 100 s |
+| who speaks | 287 s | 219 s | 223 s | 218 s |
+| script reading (LLM) | 115 s | 89 s | 39 s | 120 s (incl. ~57 s FlashInfer load) |
+| translating (LLM) | 137 s | 91 s | 117 s | 104 s |
+| voicing | 600 s | 554 s | 462 s | **282 s** |
+| mixing | 63 s | 34 s | 30 s | 30 s |
+| CPU lane busy | 694 s | 157 s | 132 s | 124 s |
+| audio.trim / to_mono16k a call | 0.61 / 0.61 s | 0.057 / 0.059 s | 0.018 / 0.024 s | 0.016 / 0.021 s |
+| TTS lane busy | 739 s | 651 s | 542 s | 342 s |
+
+- The CPU steps take 25-35x less per call, far below the fastest pod before (0.27 s): what
+  they waited on was the volume, not the CPU.
+- FlashInfer's gain now reaches the job: voicing 462 -> 282 s. Its run includes a one-time
+  ~57 s reload of OmniVoice (the worker preloads the plain model; `--param
+  omnivoice.flashinfer=true` reloads it at the first call), which a pod started with it on
+  does at boot: ~800 s for the drama.
+- The same-pod arm with the tier off (`throughput.local_store=false`: the same code, results
+  stored from threads, files written to the volume) first stopped at the separation, `Disk
+  quota exceeded` on the 100 GB volume (the tiered runs never needed the volume's space for
+  their audio). After the drama's earlier audio was forgotten (30 856 files, 8.9 GB: 910 s
+  of deletes on the volume), it ran: **1092 s** against 977 s on the same pod. So the tier
+  itself is ~115 s (10.5%), most of it in the voicing (554 -> 462 s; the TTS worker no longer
+  writes each take through the volume: TTS lane 650 -> 542 s). Its event loop was held 7.1 s
+  and its CPU steps took 0.057 s a call (trim, to_mono16k): the 0.6 s a call on pod D was
+  mostly the step's coroutine waiting for the blocked event loop to resume it, not the step.
+  The larger share of the gain from 1371 s is the loop (and pod D's slower volume).
+- Residual risks: 72 and 84 of ~495 lines (65 and 71 on pod D); the FlashInfer run had 27
+  "fast" lines against 13-14 in the others, with a different translation (62 against 85 short
+  wordings corrected): to watch, not a finding.
+
+### The back-check ASR in cheaper settings (dropped)
+
+`experiments/backcheck_speed.py`, 160 takes of the FlashInfer run, batches of 16, on pod E:
+
+| PhoWhisper (CTranslate2) | ms a take | CER mean | over cer_max | QA verdicts changed |
+|---|---:|---:|---:|---:|
+| float16, beam 5 (the dub's) | 95.4 | 0.0327 | 7 | - |
+| float16, greedy | 92.3 | 0.0313 | 7 | 2 |
+| int8_float16, beam 5 | 100.7 | 0.0338 | 9 | 2 |
+| int8_float16, greedy | 97.9 | 0.0385 | 9 | 4 |
+
+No setting is faster by more than 3%, and each changes verdicts. The back-checks' own compute
+(~95 ms x 1 719 takes = ~165 s) is well under the ASR lane's 571 s with a call in flight: the
+rest is waiting in the worker's queue and the 1 374 transcription calls (the whole track, the
+turns again with several speakers, and calls while voicing).
+
+### The speaker turns, transcribed side by side
+
+With several speakers the source is transcribed a second time, turn by turn (a whole-file pass
+merged words across turns); the turns were decoded one after another, the GPU 40% busy during
+that stage. Every turn is decoded on its own (condition_on_previous_text off, no initial
+prompt), so the turns can be split into runs of consecutive turns decoded by separate
+CTranslate2 workers on the one GPU (`num_workers`: they share one copy of the weights, each on
+its own CUDA stream). `experiments/turn_asr_parallel.py`, the drama's 394 turns (1493 s of
+speech), pod E:
+
+| decoding | wall | words different from the first run | word times moved > 20 ms |
+|---|---:|---:|---:|
+| one after another | 84.5 s | - | - |
+| one after another, again | 85.7 s | 8 of 3985 | 0 |
+| 2 workers | 66.4 s | 8 | 0 |
+| 3 workers | 64.0 s | 1 | 0 |
+| 4 workers | 64.8 s | 8 | 0 |
+
+The differences are the ones a rerun makes (the temperature fallback samples). Two workers
+take 21% off (~18 s on the drama, ~30 s on 60 minutes); more do not scale: the Python side of
+faster-whisper (word alignment, the windows' features) holds the rest. `TURN_WORKERS = 2` in
+`providers/asr_whisper.py`; the call keys are unchanged (the same decoding).
