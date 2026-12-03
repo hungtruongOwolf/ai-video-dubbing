@@ -362,6 +362,9 @@ class VoiceCfg(Cfg):
     # M19: a candidate's checks cheapest first (speaker embedding, back-check, language),
     # none after its first failure; the references kept are the same
     self_ref_cascade: bool = True
+    # M19: the back-check and the language pass only for the candidates each pick ranks first,
+    # until it is decided (the same picks as checking all of them)
+    self_ref_ranked: bool = True
     # A delivery clip whose line has a clear emotion (emotion2vec, not neutral, >= 0.5) says
     # the langpack's self_ref_emotion sentences of that emotion; the neutral ones flattened it
     # (M16: owner's blind rating of emotion 3.73 -> 4.75 on 14 lines)

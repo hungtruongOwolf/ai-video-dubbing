@@ -22,7 +22,7 @@ import statistics
 import time
 import unicodedata
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -2999,6 +2999,12 @@ async def _self_refs(
     tgt = base_lang(lang)
     c16s: dict[tuple[int, int], AudioRes] = {}
 
+    # M19 (voice.self_ref_ranked): the back-check and the language pass only for the candidates
+    # the picks rank first, until each pick is decided (see `walk`); the others are voiced,
+    # embedded and classified as before
+    ranked = vc.self_ref_ranked and vc.self_ref_cascade and not vc.self_ref_rounds
+    rest_of: dict[tuple[int, int], Callable[[], Awaitable[None]]] = {}
+
     async def candidate(ref: VoiceRef, j: int, k: int, text: str) -> selfref_ops.Candidate:
         subject = f"self-ref-{ref.speaker}"
         req = SynthReq(
@@ -3066,6 +3072,12 @@ async def _self_refs(
             return bool(selfref_ops.check(c, ref.speaker, "unknown", tgt, vc.self_ref_lid_min,
                                           vc.self_ref_cer_max, vc.self_ref_margin_min))  # fmt: skip
 
+        async def rest() -> None:
+            if not failed_so_far():
+                words_of(await heard())
+                if not failed_so_far():
+                    lang_of(await lang_id())
+
         if vc.self_ref_cascade:
             # M19: cheapest check first, and none after the first failure: the speaker
             # embedding (milliseconds), the back-check (an ASR decode), the language (a Whisper
@@ -3075,10 +3087,10 @@ async def _self_refs(
             # those (and the ones failing on the language alone, `pick_relaxed`) are measured
             # in full.
             speaker_of(await vec())
-            if not failed_so_far():
-                words_of(await heard())
-                if not failed_so_far():
-                    lang_of(await lang_id())
+            if ranked:
+                rest_of[(j, k)] = rest  # run by `walk` if the candidate ranks high enough
+            else:
+                await rest()
         else:
             chk, v, li = await asyncio.gather(heard(), vec(), lang_id())
             words_of(chk)
@@ -3166,12 +3178,72 @@ async def _self_refs(
                     voiced[order[int(voice.speaker)]].gender = voice.gender
             except (RoutingError, ProviderError) as e:
                 unchecked_once("gender not checked", e)
-        for j, k in order:
-            spk = clips[j].speaker
-            voiced[(j, k)].failed = selfref_ops.check(
-                voiced[(j, k)], spk, cast.get(spk, "unknown"), tgt, vc.self_ref_lid_min,
+
+        def verdict(jk: tuple[int, int]) -> list[str]:
+            spk = clips[jk[0]].speaker
+            return selfref_ops.check(
+                voiced[jk], spk, cast.get(spk, "unknown"), tgt, vc.self_ref_lid_min,
                 vc.self_ref_cer_max, vc.self_ref_margin_min,
             )  # fmt: skip
+
+        if not ranked:
+            for jk in order:
+                voiced[jk].failed = verdict(jk)
+            return
+        # Each pick (selfref_ops.pick, pick_emotion; pick_relaxed only when nothing passed)
+        # keeps the `self_ref_keep` passing candidates it ranks first. Checked in that order
+        # until they are found, with every candidate tied with the last one kept: the same
+        # picks as checking all. On the drama's 952 candidates the walk needs ~280 of the 697
+        # back-checks and ~250 of the 641 language passes.
+        checked: set[tuple[int, int]] = set()
+
+        async def full(jk: tuple[int, int]) -> bool:
+            if jk in rest_of:
+                await rest_of.pop(jk)()
+            checked.add(jk)
+            voiced[jk].failed = verdict(jk)
+            return not voiced[jk].failed
+
+        async def walk(jks: list[tuple[int, int]], score: Callable[[Any], float | None]) -> int:
+            """Check in rank order until `keep` pass (and the ties of the last); passes."""
+
+            def key(jk: tuple[int, int]) -> float:
+                return score(voiced[jk]) or 0.0
+
+            todo = sorted(jks, key=lambda jk: (-key(jk), jk[1]))
+            passed: list[tuple[int, int]] = []
+            i = 0
+            while i < len(todo):
+                if len(passed) >= vc.self_ref_keep:
+                    if key(todo[i]) != key(passed[-1]):
+                        break
+                    wave = todo[i : i + 1]
+                else:
+                    wave = todo[i : i + vc.self_ref_keep - len(passed)]
+                oks = await asyncio.gather(*(full(jk) for jk in wave))
+                passed += [jk for jk, ok in zip(wave, oks, strict=True) if ok]
+                i += len(wave)
+            return len(passed)
+
+        async def clip_walk(j: int) -> None:
+            ks = [k for jj, k in order if jj == j]
+            own = clip_emotion.get(clips[j].audio_key)
+
+            def of(lab: str | None) -> list[tuple[int, int]]:
+                return [(j, k) for k in ks if voiced[(j, k)].emotion == lab]
+
+            got = await walk(of(own), lambda c: c.p_emotion) if own else 0
+            if not got:  # the neutral pick (a walk with no pass checks them all: relaxed)
+                await walk(of(None), lambda c: c.sim)
+            for lab in sorted(
+                line_needs.get(clips[j].audio_key, set()) - ({own} if got else set())
+            ):
+                await walk(of(lab), lambda c: c.p_emotion)
+
+        await asyncio.gather(*(clip_walk(j) for j in sorted({j for j, _ in order})))
+        for jk in order:
+            if jk not in checked:
+                voiced[jk].failed = verdict(jk) or ["unranked"]
 
     # all the candidates in one round (self_ref_rounds 0); else rounds of `step` sentences of
     # each group still short of self_ref_keep passing

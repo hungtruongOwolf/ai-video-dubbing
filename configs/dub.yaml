@@ -115,6 +115,12 @@ voice:
   # references kept (only candidates passing everything are). false: every check of every
   # candidate, at the same time.
   self_ref_cascade: true
+  # M19: each pick keeps the 2 passing candidates it ranks first (likeness, or emotion for a
+  # clip's emotion sentences): the back-check and the language pass now run in that order and
+  # stop once the pick is decided (ties with the last kept are checked too), the same picks as
+  # checking every candidate. On the drama ~280 of 697 back-checks, ~250 of 641 language passes
+  # (from its self_refs.json). Candidates left unchecked are marked "unranked" in the report.
+  self_ref_ranked: true
   # M16: a delivery clip whose line has a clear emotion (emotion2vec, not neutral, >= 0.5)
   # says sentences of that emotion (langpack self_ref_emotion) instead of the neutral ones.
   # The neutral ones flattened it; on the drama's 69 lines voiced from such clips the dub's

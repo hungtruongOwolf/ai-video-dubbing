@@ -168,8 +168,9 @@ def test_a_clip_can_hold_references_in_several_emotions():
 
 
 def _self_refs_run(
-    cfg, tmp_path, monkeypatch, rounds: int, fails: set[str], name: str, cascade: bool = True
-):
+    cfg, tmp_path, monkeypatch, rounds: int, fails: set[str], name: str, cascade: bool = True,
+    ranked: bool = False,
+):  # fmt: skip
     """dub.core.pipeline._self_refs on the fake engines: S1's reference clip and a delivery
     clip of S1 heard angry; the candidates whose sentence is in `fails` fail their checks.
     Returns the result, the (clip, unit id) pairs the TTS voiced, the calls and the log."""
@@ -196,7 +197,8 @@ def _self_refs_run(
     monkeypatch.setattr(FakeTTS, "op_tts_synthesize", synth)
     monkeypatch.setattr(self_ref, "check", lambda c, *a: ["CER 0.50"] if c.text in fails else [])
     c = with_settings(cfg, {"voice.self_ref_rounds": rounds, "voice.self_ref_keep": 2,
-                            "voice.self_ref_cascade": cascade})  # fmt: skip
+                            "voice.self_ref_cascade": cascade,
+                            "voice.self_ref_ranked": ranked})  # fmt: skip
     ws = Workspace.open(tmp_path / name)
     clips = []
     for i, uid in enumerate((None, "u7")):
@@ -286,6 +288,7 @@ def test_the_cascade_skips_the_checks_after_a_failure_and_keeps_the_same_referen
         cfg, tmp_path, monkeypatch, 0, fails, "full", cascade=False
     )
     fast, voiced_fast, ops_fast, _ = _self_refs_run(cfg, tmp_path, monkeypatch, 0, fails, "fast")
+    # (voice.self_ref_ranked off here: the cascade alone)
     # the same takes voiced, the same references kept and joined
     assert sorted(voiced_fast) == sorted(voiced_full)
     assert [r["kept"] for r in fast.rows] == [r["kept"] for r in full.rows]
@@ -299,3 +302,26 @@ def test_the_cascade_skips_the_checks_after_a_failure_and_keeps_the_same_referen
     cands = [c for r in fast.rows for c in r["candidates"]]
     assert sum(c["cer"] is None for c in cands) == 13
     assert all(c["failed"] for c in cands if c["cer"] is None)
+
+
+def test_ranked_checks_keep_the_same_references_with_fewer_back_checks(cfg, tmp_path, monkeypatch):
+    """M19: candidates checked in the order each pick ranks them, until it is decided."""
+    lp = cfg.langpack("vi")
+    angry = lp.self_ref_emotion["angry"]
+    fails = set(lp.self_ref[0:3]) | set(angry[:2])  # the first ones fail: the walk goes on
+    full, voiced_full, ops_full, _ = _self_refs_run(
+        cfg, tmp_path, monkeypatch, 0, fails, "full", ranked=False
+    )
+    fast, voiced_fast, ops_fast, _ = _self_refs_run(
+        cfg, tmp_path, monkeypatch, 0, fails, "ranked", ranked=True
+    )
+    assert sorted(voiced_fast) == sorted(voiced_full)  # every candidate still voiced
+    assert [r["kept"] for r in fast.rows] == [r["kept"] for r in full.rows]
+    assert fast.by_key == full.by_key and fast.by_emotion == full.by_emotion
+    assert ops_fast.count("asr.backcheck") < ops_full.count("asr.backcheck")
+    assert ops_fast.count("audio.embed") == ops_full.count("audio.embed")
+    assert ops_fast.count("audio.voice_profile") == ops_full.count("audio.voice_profile")
+    cands = [c for r in fast.rows for c in r["candidates"]]
+    assert any(c["failed"] == ["unranked"] for c in cands)
+    kept = [r["candidates"][i] for r in fast.rows for i in r["kept"]]
+    assert kept and all(not c["failed"] for c in kept)
