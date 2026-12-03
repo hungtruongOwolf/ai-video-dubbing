@@ -47,8 +47,9 @@ def test_flashinfer_param_reloads_the_model(cfg, tmp_path, monkeypatch):
     torch.float16 = "fp16"
     torch.cuda = types.SimpleNamespace(empty_cache=lambda: None)
     torch.Generator = lambda device=None: types.SimpleNamespace(manual_seed=lambda s: None)
-    for name, mod in {"omnivoice": omni, "omnivoice.models": types.ModuleType("m"),
-                      "omnivoice.models.omnivoice_flashinfer": fi, "torch": torch}.items():  # fmt: skip
+    stubs = {"omnivoice": omni, "omnivoice.models": types.ModuleType("m"),
+             "omnivoice.models.omnivoice_flashinfer": fi, "torch": torch}  # fmt: skip
+    for name, mod in stubs.items():
         monkeypatch.setitem(sys.modules, name, mod)
     monkeypatch.setattr(tts_omnivoice, "_install_sampler", lambda: None)
     _FakeModel.loads = []
