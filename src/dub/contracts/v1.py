@@ -104,6 +104,8 @@ class HardsubFix(Model):
         float  # share of the ASR words' time inside a cue: do the subtitles carry the dialogue?
     )
     inserted: int = 0  # whole cues the ASR missed, added as words
+    # share of the cues' characters the ASR also heard (are the subtitles the dialogue?)
+    agreement: float = 1.0
 
 
 class TranscribeReq(Model):

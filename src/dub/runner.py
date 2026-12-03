@@ -114,7 +114,8 @@ def transcript_key_for(ws: Workspace, opts: RunOptions, log: Callable[[str], Non
 
 
 HARDSUB_LANGS = {"auto", "zh", "yue", "cmn"}  # the OCR model reads Chinese (and Latin letters)
-HARDSUB_VERSION = 2  # 2: frames cut to the text before recognition
+# 2: frames cut to the text before recognition; 3: text that stays on screen is no subtitle
+HARDSUB_VERSION = 3
 
 
 def _hardsubs_cache(ws: Workspace, audio_key: str) -> Path:

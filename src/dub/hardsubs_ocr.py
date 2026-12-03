@@ -33,6 +33,12 @@ FPS = 4.0
 SAMPLES = 12
 BAND_TOP = 0.6  # look for subtitles in the bottom 40% of the picture
 MIN_SHARE = 0.4  # of the sampled frames must show text in the band
+# A text read the same in this many sampled frames stays on screen (a channel name, a logo):
+# the samples are 1/12 of the video apart, and a subtitle line lasts a few seconds (<= 4.5 s
+# on every subtitled video read so far). Such text marks no band and is cut out of the cues
+# (2026-12-03: a channel name beside the subtitles was taken for the band, and the 97 real
+# lines of the short drama were lost).
+STATIC_FRAMES = 3
 CHANGE = 6.0  # grey-level difference of the band thumbnail that starts a new event
 MIN_SCORE = 0.6
 EDGE = 60  # grey-level jump between neighbouring pixels that counts as a letter edge
@@ -64,14 +70,33 @@ def _video_size(video: Path) -> tuple[int, int, float] | None:
 
 def find_band(video: Path, ocr=None) -> tuple[int, int, int, int] | None:
     """(x, y, w, h) of the burned-in subtitle band, or None."""
+    return find_band_and_static(video, ocr)[0]
+
+
+def static_texts(frames: list[list[str]]) -> set[str]:
+    """Texts read the same in STATIC_FRAMES sampled frames or more: they stay on screen."""
+    seen: dict[str, int] = {}
+    for texts in frames:
+        for t in set(texts):
+            seen[t] = seen.get(t, 0) + 1
+    return {t for t, n in seen.items() if n >= STATIC_FRAMES}
+
+
+def _is_static(text: str, static: set[str]) -> bool:
+    return any(text in s for s in static)
+
+
+def find_band_and_static(
+    video: Path, ocr=None
+) -> tuple[tuple[int, int, int, int] | None, set[str]]:
+    """The subtitle band (x, y, w, h) or None, and the texts that stay on screen."""
     size = _video_size(video)
     if not size or size[2] <= 0:
-        return None
+        return None, set()
     width, height, dur = size
     ocr = ocr or _engine()
     top0 = int(height * BAND_TOP)
-    boxes = []
-    hits = 0
+    found: list[list[tuple[tuple[float, float, float, float], str]]] = []
     with tempfile.TemporaryDirectory() as tmp:
         for i in range(SAMPLES):
             t = dur * (i + 0.5) / SAMPLES
@@ -79,28 +104,43 @@ def find_band(video: Path, ocr=None) -> tuple[int, int, int, int] | None:
             run_ffmpeg(["-ss", f"{t:.2f}", "-i", str(video), "-frames:v", "1",
                         "-vf", f"crop={width}:{height - top0}:0:{top0}", str(img)])  # fmt: skip
             res, _ = ocr(str(img))
-            found = False
+            frame = []
             for box, text, score in res or []:
                 if float(score) >= 0.8 and len(_clean(text)) >= 2:
                     xs, ys = [p[0] for p in box], [p[1] for p in box]
-                    boxes.append((min(xs), min(ys) + top0, max(xs), max(ys) + top0))
-                    found = True
-            hits += found
+                    frame.append(((min(xs), min(ys) + top0, max(xs), max(ys) + top0), _clean(text)))
+            found.append(frame)
+    static = static_texts([[t for _, t in frame] for frame in found])
+    frames = [[b for b, t in frame if not _is_static(t, static)] for frame in found]
+    boxes = [b for frame in frames for b in frame]
+    hits = sum(1 for frame in frames if frame)
     if hits < MIN_SHARE * SAMPLES or not boxes:
-        return None
+        return None, static
     # Subtitles sit at the same height in every frame; text in the scene (signs, a logo)
     # does not. Keep the boxes around the median line.
     mid = float(np.median([(b[1] + b[3]) / 2 for b in boxes]))
     tall = float(np.median([b[3] - b[1] for b in boxes]))
     line = [b for b in boxes if abs((b[1] + b[3]) / 2 - mid) <= 0.75 * tall]
     if len(line) < MIN_SHARE * SAMPLES:
-        return None
+        return None, static
     y0 = int(max(0, min(b[1] for b in line) - 10))
     y1 = int(min(height, max(b[3] for b in line) + 10))
     # a longer line than the sampled ones must fit: at least the middle 80% of the picture
     x0 = int(max(0, min(min(b[0] for b in line) - 60, width * 0.1)))
     x1 = int(min(width, max(max(b[2] for b in line) + 60, width * 0.9)))
-    return x0, y0, max(16, x1 - x0) // 2 * 2, max(16, y1 - y0) // 2 * 2
+    return (x0, y0, max(16, x1 - x0) // 2 * 2, max(16, y1 - y0) // 2 * 2), static
+
+
+def without_static(cues: list[HardsubCue], static: set[str]) -> list[HardsubCue]:
+    """The cues with the texts that stay on screen cut out (a channel name inside the band)."""
+    out = []
+    for c in cues:
+        text = c.text
+        for s in sorted(static, key=len, reverse=True):
+            text = text.replace(s, "")
+        if any(ch.isalnum() for ch in text) and not (text.isascii() and len(text) < 2):
+            out.append(c if text == c.text else c.model_copy(update={"text": text}))
+    return out
 
 
 def _clean(text: str) -> str:
@@ -184,9 +224,11 @@ def burned_subtitles(video: Path, log=print) -> list[HardsubCue]:
         log("[laptop] burned-in subtitles not read: install the `ocr` dependency group")
         return []
     ocr = _engine()
-    band = find_band(video, ocr)
+    band, static = find_band_and_static(video, ocr)
+    if static:
+        log(f"[laptop] text that stays on screen, not subtitles: {sorted(static)}")
     if band is None:
         return []
-    cues = read_cues(video, band, ocr)
+    cues = without_static(read_cues(video, band, ocr), static)
     log(f"[laptop] burned-in subtitles: {len(cues)} cues read in the band {band}")
     return cues

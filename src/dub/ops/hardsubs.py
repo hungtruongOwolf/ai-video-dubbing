@@ -17,6 +17,15 @@ Cues read less surely than `min_conf` correct nothing. Punctuation the ASR wrote
 `uncaptioned`: when the subtitles carry the dialogue (most ASR words fall inside a cue), a
 unit with almost no subtitle over it is not dialogue: a song in the background, a crowd.
 The pipeline keeps its original audio instead of dubbing it.
+
+Safety (2026-12-03, the owner: "not every video has subtitles, and the text is not always
+where the band is"): text that is not the dialogue (a channel name, a watermark, a caption
+in another language) must not rewrite the transcript. `subtitle_cues` drops a text that stays
+on screen far longer than any line is read (real cues: <= 4.5 s on the five subtitled videos
+read so far), and `correct` reports `agreement`, the share of the cues' characters the ASR
+also heard: the subtitles of those videos agree at ~0.9 (the TikTok drama's ASR differed from
+them by 8.8%), a text the actors never say near 0. Under AGREE_MIN the pipeline goes on as
+if the video had no subtitles.
 """
 
 from __future__ import annotations
@@ -34,6 +43,14 @@ COVER_PAD_MS = 300  # a word this close to a cue counts as captioned
 CAPTIONED_MIN = 0.7  # coverage above which the subtitles are taken to carry the dialogue
 UNIT_MIN_COVER = 0.2  # a unit under this share of captioned time is not dialogue
 ALIGN_MAX_GAP_MS = 1000  # a word aligned to a cue lies at most this far outside its time
+MAX_CUE_MS = 20_000  # a text on screen longer than this is not a subtitle line (a logo)
+AGREE_MIN = 0.5  # share of the cues' characters the ASR heard, under which they are not
+# the dialogue
+
+
+def subtitle_cues(cues: list[HardsubCue]) -> list[HardsubCue]:
+    """The cues that can be subtitle lines: not a text that stays on screen for minutes."""
+    return [c for c in cues if c.end_ms - c.start_ms <= MAX_CUE_MS]
 
 
 def _content(text: str) -> list[int]:
@@ -59,6 +76,7 @@ def correct(req: HardsubReq) -> HardsubFix:
     cues = [c for c in req.cues if c.conf >= req.min_conf and _content(c.text)]
     texts = [list(w.w) for w in words]
     changed = 0
+    compared = matched = 0  # cue characters compared with the ASR's, and those it also heard
     extra: list[Word] = []  # whole cues the ASR missed
     if words and cues:
         end = max(words[-1].end_ms, cues[-1].end_ms)
@@ -82,6 +100,8 @@ def correct(req: HardsubReq) -> HardsubFix:
             a_seq = [_fold(texts[i][k]) for i, k in asr]
             o_seq = [_fold(ch) for ch in ocr]
             sm = difflib.SequenceMatcher(None, o_seq, a_seq, autojunk=False)
+            compared += len(o_seq)
+            matched += sum(b.size for b in sm.get_matching_blocks())
             for tag, o1, o2, a1, a2 in sm.get_opcodes():
                 if tag == "replace":
                     new = ocr[o1:o2]
@@ -127,8 +147,9 @@ def correct(req: HardsubReq) -> HardsubFix:
     out = sorted(out + extra, key=lambda w: (w.start_ms, w.end_ms))
     spoken = sum(max(0, w.end_ms - w.start_ms) for w in req.words) or 1
     inside = sum(_covered(w.start_ms, w.end_ms, cues) for w in req.words)
+    agreement = round(matched / compared, 3) if compared else 1.0
     return HardsubFix(words=out, corrected=changed, coverage=round(inside / spoken, 3),
-                      inserted=len(extra))  # fmt: skip
+                      inserted=len(extra), agreement=agreement)  # fmt: skip
 
 
 def _heard(cue: HardsubCue, words: list[Word]) -> bool:

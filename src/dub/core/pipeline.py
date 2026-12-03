@@ -365,6 +365,7 @@ async def run_job(
         sorted((w for w in words.words if w.w.strip()), key=lambda w: (w.start_ms, w.end_ms))
     )
     hardsub_stats: dict[str, Any] = {}
+    hardsub_ignored: dict[str, Any] = {}  # subtitles read but not the dialogue (reported only)
     if hardsubs_wait is not None and base_lang(src_lang) == "zh":
         t_wait = time.perf_counter()
         cues = await asyncio.to_thread(hardsubs_wait)
@@ -375,19 +376,31 @@ async def run_job(
             spec = dataclasses.replace(spec, hardsubs=cues)
         if waited >= 1:
             log(f"      waited {waited:.0f} s for the burned-in subtitles (read on the laptop)")
+    if spec.hardsubs:  # a text on screen for minutes is no subtitle line (a logo)
+        spec = dataclasses.replace(spec, hardsubs=hardsub_ops.subtitle_cues(spec.hardsubs))
     if spec.hardsubs and base_lang(src_lang) == "zh":  # the subtitles in the picture win
         fix: HardsubFix = await cx.local(
             "text.hardsubs", hardsub_ops.correct,
             HardsubReq(lang=src_lang, words=asr_words, cues=spec.hardsubs), HardsubFix,
             with_cas=False,
         )  # fmt: skip
-        asr_words = fix.words
-        hardsub_stats = {"hardsub_cues": len(spec.hardsubs), "hardsub_corrected": fix.corrected,
-                         "hardsub_inserted": fix.inserted,
-                         "hardsub_coverage": fix.coverage}  # fmt: skip
-        missed = f", {fix.inserted} lines the ASR missed added" if fix.inserted else ""
-        log(f"      burned-in subtitles: {fix.corrected} characters of the transcript corrected"
-            f"{missed} (the subtitles cover {fix.coverage:.0%} of the speech)")  # fmt: skip
+        if fix.agreement < hardsub_ops.AGREE_MIN:
+            # not the dialogue (a logo, a caption in another language): as if no subtitles
+            log(f"      text in the picture ignored: only {fix.agreement:.0%} of it is heard in "
+                f"the speech, so it is not the dialogue's subtitles")  # fmt: skip
+            hardsub_ignored = {"hardsub_cues": len(spec.hardsubs), "hardsub_ignored": True,
+                               "hardsub_agreement": fix.agreement}  # fmt: skip
+            spec = dataclasses.replace(spec, hardsubs=[])
+        else:
+            asr_words = fix.words
+            hardsub_stats = {"hardsub_cues": len(spec.hardsubs),
+                             "hardsub_corrected": fix.corrected, "hardsub_inserted": fix.inserted,
+                             "hardsub_coverage": fix.coverage,
+                             "hardsub_agreement": fix.agreement}  # fmt: skip
+            missed = f", {fix.inserted} lines the ASR missed added" if fix.inserted else ""
+            log(f"      burned-in subtitles: {fix.corrected} characters of the transcript "
+                f"corrected{missed} (the subtitles cover {fix.coverage:.0%} of the speech, "
+                f"{fix.agreement:.0%} of their text heard)")  # fmt: skip
     # M8: who says each line, read from the script. The diarizer merges similar voices and
     # misses quick exchanges; the turns it gave are replaced by one per line of dialogue.
     speaker_stats: dict[str, Any] = {}
@@ -1963,6 +1976,7 @@ async def run_job(
     metrics.update(speaker_metrics(diar, purity, qas, refs))
     metrics.update(level_stats)
     metrics.update(hardsub_stats)
+    metrics.update(hardsub_ignored)
     metrics.update(nonverbal_stats)
     metrics.update(prosody_stats)
     if phrased:

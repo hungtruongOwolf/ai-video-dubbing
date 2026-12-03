@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dub.contracts.v1 import HardsubCue, HardsubReq, Unit, Word
-from dub.ops.hardsubs import correct, uncaptioned
+from dub.ops.hardsubs import AGREE_MIN, correct, subtitle_cues, uncaptioned
 
 
 def _words(pieces: list[str], start: int = 0, step: int = 300) -> list[Word]:
@@ -62,6 +62,23 @@ def test_a_missed_cue_needs_a_sure_reading_and_silence_under_it():
     fix = correct(HardsubReq(lang="zh", words=sorted(heard, key=lambda w: w.start_ms), cues=sure))
     assert fix.inserted == 0
     assert correct(HardsubReq(lang="zh", words=words, cues=sure)).inserted == 1
+
+
+def test_subtitles_agree_with_the_speech_and_a_logo_does_not():
+    # Real subtitles: most of their characters are what the ASR heard (homophones aside)
+    words = _words(["城东", "前府", "夜里", "长不长", "你", "说", "什么"])
+    real = [_cue(0, 600, "城东钱府"), _cue(600, 1200, "夜里涨不涨"), _cue(1200, 2100, "你说什么")]
+    fix = correct(HardsubReq(lang="zh", words=words, cues=real))
+    assert fix.agreement > 0.7 > AGREE_MIN  # 10 of 13 here: three homophones in 13
+    # A channel name in the band under every line: none of it is said
+    logo = [_cue(a, a + 700, "抖音号七七") for a in (0, 700, 1400)]
+    fix = correct(HardsubReq(lang="zh", words=words, cues=logo))
+    assert fix.agreement < AGREE_MIN
+
+
+def test_a_text_on_screen_for_minutes_is_no_subtitle_line():
+    cues = [_cue(0, 3000, "你说什么"), _cue(0, 600_000, "片名"), _cue(3000, 7500, "没兴趣")]
+    assert [c.text for c in subtitle_cues(cues)] == ["你说什么", "没兴趣"]
 
 
 def test_unsure_cues_correct_nothing():
