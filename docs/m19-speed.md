@@ -807,3 +807,14 @@ downloaded whole once (a mark file in its snapshot folder) without the Hub; a co
 the mark (downloaded before the marks) waits for the Hub 60 s at most, then is used as it is.
 Every pinned model goes through it, OmniVoice too (from its local folder, as the candidates
 already did); the call keys do not change.
+
+**FlashInfer on an RTX 4090 (sm_89), measured** (fcdd213, 2026-12-05): measured on sm_120 only
+until now, and a 4090 is the pod's second choice. On one 4090 every eval case was voiced
+again both ways (a probe param: new TTS keys, the same translations). It runs (no error in the
+TTS log), the eval's voicing took 172 s against 298 s plain, and against plain on the same GPU:
+lines failing QA 17 -> 5 over the 8 cases, likeness p50 mean 0.693 -> 0.708, back-check CER
+p95 mean 0.102 -> 0.106, cut-offs 4 -> 6, tempo over 1.1x 7 -> 6, overflows 13 -> 10, rising
+ends 2 -> 0. Not worse than plain; it stays on for every GPU. (Both arms flag measures against
+the baseline voiced on the RTX PRO 4500, plain 11, FlashInfer 8: new takes on another GPU.
+One earlier run of the short drama alone had 6 lines over 1.1x; here 2 with FlashInfer and 3
+plain: that was one sample's noise.)
