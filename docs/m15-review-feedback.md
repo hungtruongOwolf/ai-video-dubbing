@@ -236,3 +236,28 @@ lines ending at full voice 19 -> 7 (the same measure as above, on the placed cli
 rồi?" and "Em không cần" no longer among them (the second voiced from a retake given more
 time; 4 lines are). The tempo counts take 0.01 of slack: the re-timing sits at its 0.9 floor
 by design and millisecond rounding put 25 lines at 0.895-0.899; 2 lines are under 0.89.
+
+## Sayings: 成语 and 俗语 as Vietnamese thành ngữ (2026-12-04)
+
+The owner asked whether the translator uses the sayings of spoken Vietnamese ("rượu mời không
+uống lại muốn uống rượu phạt" for 敬酒不吃吃罚酒), without overdoing it. The guides said only
+"an idiom becomes the target language's idiom". `experiments/idiom_probe.py`: 32 drama lines in
+5 scenes (modern office, family, romance; a period drama), 11 sayings named in the new guide,
+10 not named in it, a false friend, 11 plain lines; the old guide twice, the new one three times:
+
+| | old guide | new guide |
+|---|---|---|
+| a Vietnamese saying for a source saying (21 lines) | nearly always (the model knows them) | the same |
+| 亡羊补牢，犹未为晚 (it is not too late to fix) as "mất bò mới lo làm chuồng" (blame for acting late) | 2 of 2 | 0 of 3 |
+| two sayings stacked in one line (船到桥头自然直 + a calque of 车到山前必有路) | 2 of 2 | 0 of 3 |
+| a saying with another point (偷鸡不成蚀把米 as "tham bát bỏ mâm") | 1 of 2 | 0 of 3 |
+| a saying added to a plain line (11 lines) | 0 | 0 |
+
+On the 38-minute drama translated again with each guide (`experiments/style_ab.py` with
+NAME=CONFIGS arms, a blind judge listing the lines that hold a saying): 2 and 5 of 484 lines,
+each for an idiomatic source phrase (吃饭的家伙 "cần câu cơm", 你跑不了 "anh chạy đằng trời",
+怀着孩子到处出差 "bụng mang dạ chửa đi công tác khắp nơi"); the reviewer's patterns equal.
+Eval: the four cut-offs and zh-short-drama's 7 overflows flagged are within each case's own
+history (ja-conversation and es-spontaneous have 1 cut-off in most runs, zh-short-drama
+overflow 3-12); none of the cut-off lines holds a saying. That run is the baseline now
+(the one before: `baseline_1204_1320.json`).
