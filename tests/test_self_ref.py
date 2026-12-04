@@ -119,7 +119,9 @@ def test_lines_are_voiced_from_their_self_reference(tmp_path, monkeypatch, demo_
     assert {r["speaker"] for r in rows if r["kind"] == "reference"} <= {
         r["speaker"] for r in refs["refs"]
     }
-    assert all(len(r["candidates"]) == 8 for r in rows)
+    # the first 6 sentences (voice.self_ref_first), all 8 when fewer than 2 of them pass
+    assert all(len(r["candidates"]) == 6 or sum(not c["failed"] for c in r["candidates"][:6]) < 2
+               for r in rows)  # fmt: skip
     m = json.loads((job / "metrics.json").read_text(encoding="utf-8"))["self_refs"]
     assert m["reference"]["clips"] == sum(r["kind"] == "reference" for r in rows)
 
@@ -170,7 +172,7 @@ def test_a_clip_can_hold_references_in_several_emotions():
 
 def _self_refs_run(
     cfg, tmp_path, monkeypatch, rounds: int, fails: set[str], name: str, cascade: bool = True,
-    ranked: bool = False,
+    ranked: bool = False, first: int = 0,
 ):  # fmt: skip
     """dub.core.pipeline._self_refs on the fake engines: S1's reference clip and a delivery
     clip of S1 heard angry; the candidates whose sentence is in `fails` fail their checks.
@@ -199,7 +201,8 @@ def _self_refs_run(
     monkeypatch.setattr(self_ref, "check", lambda c, *a: ["CER 0.50"] if c.text in fails else [])
     c = with_settings(cfg, {"voice.self_ref_rounds": rounds, "voice.self_ref_keep": 2,
                             "voice.self_ref_cascade": cascade,
-                            "voice.self_ref_ranked": ranked})  # fmt: skip
+                            "voice.self_ref_ranked": ranked,
+                            "voice.self_ref_first": first})  # fmt: skip
     ws = Workspace.open(tmp_path / name)
     clips = []
     for i, uid in enumerate((None, "u7")):
@@ -362,3 +365,59 @@ def test_a_cancelled_waiter_leaves_the_shared_self_references_running():
 
     cancelled, got = asyncio.run(main())
     assert not cancelled and got == "refs"
+
+
+def test_the_first_sentences_of_each_group_are_voiced_and_enough_of_them_pass(
+    cfg, tmp_path, monkeypatch
+):
+    """M19 (voice.self_ref_first): the langpack lists its sentences best first; the first 6
+    of a group are voiced, and nothing more when 2 of them pass."""
+    lp = cfg.langpack("vi")
+    assert lp.self_ref_ordered and len(lp.self_ref) == 8
+    res, voiced, ops, log = _self_refs_run(
+        cfg, tmp_path, monkeypatch, 0, set(), "first", ranked=True, first=6
+    )
+    # the reference clip: neutral k 0-5; the delivery clip heard angry: angry k 8-13 (its
+    # neutral sentences only when none of the angry ones passes)
+    want = [(0, k) for k in range(6)] + [(1, k) for k in range(8, 14)]
+    assert sorted(voiced) == sorted((j, f"self-ref-S1-{k}") for j, k in want)
+    assert "12 of 24 sentences voiced (the first 6 of each group" in " ".join(log)
+    ref, deliv = res.rows
+    assert [c["text"] for c in ref["candidates"]] == lp.self_ref[:6]
+    assert len(ref["kept"]) == 2 and deliv["emotion"] == "angry" and len(deliv["kept"]) == 2
+
+
+def test_a_group_short_of_passing_sentences_gets_the_rest(cfg, tmp_path, monkeypatch):
+    lp = cfg.langpack("vi")
+    angry = lp.self_ref_emotion["angry"]
+    # one of the first six angry sentences passes: the last two are voiced too; the neutral
+    # group of the reference clip, 2 of 6 passing, stops at 6
+    fails = set(angry[:5]) | set(lp.self_ref[:4])
+    res, voiced, ops, log = _self_refs_run(
+        cfg, tmp_path, monkeypatch, 0, fails, "rest", ranked=True, first=6
+    )
+    assert sorted(u for j, u in voiced if j == 1) == sorted(
+        f"self-ref-S1-{k}" for k in range(8, 16)
+    )
+    assert sorted(u for j, u in voiced if j == 0) == [f"self-ref-S1-{k}" for k in range(6)]
+    assert "14 of 24 sentences voiced" in " ".join(log) and "2 rounds" in " ".join(log)
+    ref, deliv = res.rows
+    assert [ref["candidates"][i]["text"] for i in ref["kept"]] == lp.self_ref[4:6]
+    texts = [deliv["candidates"][i]["text"] for i in deliv["kept"]]
+    assert deliv["emotion"] == "angry" and len(texts) == 2 and set(texts) <= set(angry[5:])
+    assert all(not deliv["candidates"][i]["failed"] for i in deliv["kept"])
+    assert res.by_key[deliv["clip"]].text == " ".join(texts)
+
+
+def test_the_first_sentences_wait_for_a_langpack_that_orders_them(cfg, tmp_path, monkeypatch):
+    """A langpack whose lists are not ordered by measurement (self_ref_ordered false) voices
+    every sentence, whatever voice.self_ref_first says."""
+    lp = cfg.langpack("vi")
+    cfg.langpacks["vi"] = lp.model_copy(update={"self_ref_ordered": False})
+    try:
+        res, voiced, _, _ = _self_refs_run(
+            cfg, tmp_path, monkeypatch, 0, set(), "unordered", ranked=True, first=6
+        )
+    finally:
+        cfg.langpacks["vi"] = lp
+    assert len([1 for j, _ in voiced if j == 0]) == 8

@@ -122,6 +122,12 @@ voice:
   # checking every candidate. On the drama ~280 of 697 back-checks, ~250 of 641 language passes
   # (from its self_refs.json). Candidates left unchecked are marked "unranked" in the report.
   self_ref_ranked: true
+  # M19: the langpack's best sentences of each group first (vi lists them in the order they
+  # were kept, self_ref_ordered), the other two only for a group with fewer than 2 passing.
+  # On the drama: candidates 872 -> 720, no group left without its reference, likeness p50
+  # 0.844 -> 0.841; ~9 s of GPU per 38 minutes (they overlap the translation); the owner's
+  # blind kit 5.00 vs 5.00 (nghe-giong-mau). 0 = every sentence at once.
+  self_ref_first: 6
   # M16: a delivery clip whose line has a clear emotion (emotion2vec, not neutral, >= 0.5)
   # says sentences of that emotion (langpack self_ref_emotion) instead of the neutral ones.
   # The neutral ones flattened it; on the drama's 69 lines voiced from such clips the dub's

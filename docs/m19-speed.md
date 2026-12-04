@@ -693,7 +693,7 @@ transcription + subtitles + speakers 152 s, script reading 25 s, translation + v
 back-checked), 784 voice the 498 lines (1.6 per line), 22 calibrate. (These counts are takes,
 not GPU time: the next section measured the self-references as a lever, and it is a small one.)
 
-## Fewer self-reference candidates, measured (2026-12-04): not kept
+## Fewer self-reference candidates, measured (2026-12-04): kept after the owner's ears
 
 The rule tried: vi lists each sentence group best first (by how often a sentence was kept on 6
 jobs), each group voices its first 6 sentences, and its last 2 only when fewer than 2 of the 6
@@ -729,15 +729,19 @@ took 186.6 s and 183.5 s. The saving is ~9 s of GPU per 38-minute drama (~2%).
 
 Why so little: the candidates left out are those ranked last, which the ranked walk (M19)
 never back-checked or language-checked; what they cost was a TTS take in a batch of up to 16
-and an embedding. "864 takes" counted takes, not GPU time. Not kept: ~2% against a small but
-measured loss on the 78 lines voiced again. The listening kit was built (nghe-giong-mau, 14
-lines) and not needed for the decision.
+and an embedding. "864 takes" counted takes, not GPU time.
 
-The eval at 9168a2e failed with every sentence too (`--param dub.voice.self_ref_first=0`):
+The owner's blind kit (nghe-giong-mau, 14 of the 78 lines voiced again, the actor's original
+beside each, 3 repeats): every sentence 5.00 (16 takes), the first 6 5.00 (15 takes), repeats
+0.00 apart. The one new QA failure ("Sao anh lại đến", cut off) is flagged for review like any
+other. Kept: ~2% (about 9 s of GPU per 38 minutes) for no loss heard.
+
+The eval at 9168a2e (the code kept) failed with every sentence too (`--param dub.voice.self_ref_first=0`):
 en-address CER p95 0.045 -> 0.128, zh-short-drama 0 -> 3 QA failures and a cut-off. The new
 sentence order changed every candidate's call key, so each case's references and lines were
 voiced again: a new sample of the TTS (zh-short-drama's QA failures over the last 12 eval runs:
-0-6; the baseline's 0 is the lowest).
+0-6; the baseline's 0 is the lowest). That run (2026-12-04 13:20) is the eval baseline now; the one
+before is kept as `baseline_1203_2131.json`.
 
 ## A Vietnamese tone on either vowel is one word (kept)
 

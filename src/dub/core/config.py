@@ -146,6 +146,9 @@ class Langpack(Cfg):
     # neutral sentences voiced from each actor's clip into a target-language reference
     # (voice.self_ref)
     self_ref: list[str] = Field(default_factory=list)
+    # The lists (self_ref, self_ref_emotion) are ordered best first by measurement, so that
+    # voice.self_ref_first may voice only the first of them
+    self_ref_ordered: bool = False
     # The same per emotion (emotion2vec's classes: angry, sad, happy, fearful, surprised,
     # disgusted): a delivery clip heard in that emotion says these instead of the neutral ones,
     # so its reference keeps the emotion (M16 experiment, experiments/emo_ref.py)
@@ -363,6 +366,10 @@ class VoiceCfg(Cfg):
     # M19: the back-check and the language pass only for the candidates each pick ranks first,
     # until it is decided (the same picks as checking all of them)
     self_ref_ranked: bool = True
+    # M19: with a langpack whose lists are ordered best first (self_ref_ordered), each group's
+    # first N sentences are voiced, and the rest only for a group with fewer than
+    # self_ref_keep of them passing; 0 = every sentence at once
+    self_ref_first: int = 0
     # A delivery clip whose line has a clear emotion (emotion2vec, not neutral, >= 0.5) says
     # the langpack's self_ref_emotion sentences of that emotion; the neutral ones flattened it
     # (M16: owner's blind rating of emotion 3.73 -> 4.75 on 14 lines)

@@ -3176,6 +3176,9 @@ async def _self_refs(
             by_lab.setdefault(lab, []).append(k)
         groups.append(list(by_lab.values()))
     step = max(0, vc.self_ref_rounds)
+    # M19 (voice.self_ref_first): the langpack's best sentences of each group first, the rest
+    # only where too few of them pass
+    first = max(0, vc.self_ref_first) if lp.self_ref_ordered and not step else 0
     voiced: dict[tuple[int, int], selfref_ops.Candidate] = {}
     unchecked: set[str] = set()  # checks a round could not make (logged once)
 
@@ -3199,6 +3202,12 @@ async def _self_refs(
                     return []
                 if any(not voiced[(j, k)].failed for k in mine):
                     return []
+            if first and len(left) == len(ks):  # the group's first round: its best sentences
+                return left[:first]
+            if first and left:  # the rest, for a group short of self_ref_keep passing (the
+                # ranked walk checked every candidate of such a group: none is "unranked")
+                passed = sum(1 for k in ks if (j, k) in voiced and not voiced[(j, k)].failed)
+                return [] if passed >= vc.self_ref_keep else left
             return left
         passed = sum(1 for k in ks if (j, k) in voiced and not voiced[(j, k)].failed)
         return [] if passed >= vc.self_ref_keep else left[:step]
@@ -3357,6 +3366,10 @@ async def _self_refs(
     if step:
         log(f"      self-references: {len(voiced)} of {sum(map(len, said))} sentences voiced "
             f"({rounds} round{'s' * (rounds > 1)} of up to {step} per clip and group)")  # fmt: skip
+    elif first:
+        log(f"      self-references: {len(voiced)} of {sum(map(len, said))} sentences voiced "
+            f"(the first {first} of each group, the rest where fewer than "
+            f"{vc.self_ref_keep} passed; {rounds} round{'s' * (rounds > 1)})")  # fmt: skip
 
     by_key: dict[str, VoiceRef] = {}
     by_emotion: dict[tuple[str, str], VoiceRef] = {}
