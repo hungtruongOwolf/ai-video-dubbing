@@ -209,3 +209,96 @@ def test_readings_are_voted_line_by_line():
                  ("P3", "song", "singing")])  # fmt: skip
     voted, _ = vote([a, d, e])
     assert voted.speaker[3] == "P4'" and "P4'" in {ch.id for ch in voted.characters}
+
+
+def test_readings_of_the_cues_alone_carry_over_to_the_lines_with_their_words():
+    """M19: the subtitles' lines read before the transcript; afterwards each line of a cue group
+    takes that group's speaker, and a line no cue holds the character of its voice."""
+    cues = [
+        HardsubCue(start_ms=0, end_ms=1000, text="几个月的", conf=0.9),
+        HardsubCue(start_ms=1000, end_ms=1700, text="三个", conf=0.9),
+        HardsubCue(start_ms=1700, end_ms=1900, text="三个", conf=0.9),  # merged into one group
+        HardsubCue(start_ms=2100, end_ms=3000, text="男的", conf=0.9),
+    ]
+    turns = [Turn(speaker="S1", start_ms=0, end_ms=1000), Turn(speaker="S2", start_ms=1000,
+             end_ms=2000), Turn(speaker="S1", start_ms=2000, end_ms=3000),
+             Turn(speaker="S2", start_ms=5000, end_ms=6000)]  # fmt: skip
+    early, eg = sp.lines_with_groups([], turns, cues, joiner="")
+    assert [ln.text for ln in early] == ["几个月的", "三个", "男的"] and eg == [0, 1, 2]
+    assert [(ln.start_ms, ln.end_ms) for ln in early] == [(0, 1000), (1000, 1900), (2100, 3000)]
+    words = [w("几个月的", 100, 900, False), w("三个", 1000, 1600, False),
+             w("男的", 2200, 2800, False), w("啦啦", 5000, 6000, False)]  # fmt: skip
+    final, fg = sp.lines_with_groups(words, turns, cues, joiner="")
+    assert final == sp.lines(words, turns, cues, joiner="")
+    assert [ln.text for ln in final] == ["几个月的", "三个", "男的", "啦啦"]
+    assert fg == [0, 1, 2, None]
+    reading = Attribution(characters=[Character(id="P1", who="boss"), Character(id="P2",
+                                                                                who="nurse")],
+                          speaker=["P1", "P2", "P1"], sure=[True, True, False])  # fmt: skip
+    got = sp.carry_over(reading, eg, fg, final)
+    assert got.speaker == ["P1", "P2", "P1", "P2"]  # 啦啦 is voice S2, which P2 carries
+    assert got.sure == [True, True, False, False]
+    assert got.characters == reading.characters
+
+
+def test_early_readings_from_the_subtitles_give_the_lines_their_speakers(cfg, tmp_path):
+    """M19 (speakers.early_from_subtitles): readings of the cues alone, given to the lines
+    made later with the words, end in the same turns as reading those lines (fake engines:
+    one character per voice), and the speech no cue holds goes by its voice."""
+    import asyncio
+
+    import numpy as np
+
+    from dub.contracts.v1 import Diarization
+    from dub.core.ctx import Ctx
+    from dub.core.executor import Executor
+    from dub.core.pipeline import _attribute_speakers, _early_readings
+    from dub.core.router import Router
+    from dub.core.trace import Tracer
+    from dub.ops.audio_io import write_wav
+    from dub.pod.server import overrides_for
+    from dub.store import Workspace
+
+    ws = Workspace.open(tmp_path / "ws")
+    p = tmp_path / "v.wav"
+    write_wav(p, np.zeros(16000 * 7, dtype=np.float32), 16000)
+    key = ws.cas.put_file(p)
+    cx = Ctx(cfg=cfg, ws=ws, executor=Executor(cfg, ws.cas), tracer=Tracer(), job_id="early",
+             router=Router(cfg, overrides=overrides_for(cfg, [], True)),
+             facts={"src_lang": "zh", "tgt_lang": "vi"}, log=lambda s: None)  # fmt: skip
+    cues = [HardsubCue(start_ms=0, end_ms=1000, text="几个月的", conf=0.9),
+            HardsubCue(start_ms=1000, end_ms=1900, text="三个", conf=0.9),
+            HardsubCue(start_ms=2100, end_ms=3000, text="男的", conf=0.9)]  # fmt: skip
+    turns = [Turn(speaker="S1", start_ms=0, end_ms=1000), Turn(speaker="S2", start_ms=1000,
+             end_ms=2000), Turn(speaker="S1", start_ms=2000, end_ms=3000),
+             Turn(speaker="S2", start_ms=5000, end_ms=6000)]  # fmt: skip
+    diar = Diarization(turns=turns, speakers=["S1", "S2"])
+    words = [w("几个月的", 100, 900, False), w("三个", 1000, 1600, False),
+             w("男的", 2200, 2800, False), w("啦啦", 5000, 6000, False)]  # fmt: skip
+    log: list[str] = []
+
+    async def both():
+        early = await _early_readings(cx, diar, cues, None, "zh", "", key, log.append)
+        late = await _attribute_speakers(cx, diar, words, cues, "zh", "", key, log.append)
+        carried = await _attribute_speakers(cx, diar, words, cues, "zh", "", key, log.append,
+                                            early)  # fmt: skip
+        return early, late, carried
+
+    early, (d_late, s_late), (d_early, s_early) = asyncio.run(both())
+    assert early is not None and early.groups == [0, 1, 2] and len(early.readings) == 3
+    assert [(t.speaker, t.start_ms, t.end_ms) for t in d_early.turns] == [
+        (t.speaker, t.start_ms, t.end_ms) for t in d_late.turns
+    ]
+    assert s_early["early"] and s_early["lines_by_voice"] == 1 and "early" not in s_late
+    assert s_early["attribution"]["speaker"] == s_late["attribution"]["speaker"]
+    assert any("read from the subtitles" in m for m in log)
+
+
+def test_no_early_readings_without_subtitles(cfg, tmp_path):
+    import asyncio
+
+    from dub.contracts.v1 import Diarization
+    from dub.core.pipeline import _early_readings
+
+    diar = Diarization(turns=[Turn(speaker="S1", start_ms=0, end_ms=1000)], speakers=["S1"])
+    assert asyncio.run(_early_readings(None, diar, [], None, "zh", "", "k", print)) is None

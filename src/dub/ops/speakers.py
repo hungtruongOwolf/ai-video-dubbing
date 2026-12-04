@@ -114,15 +114,28 @@ def lines(
     With subtitles, a cue's line spans the ASR words aligned to it by their characters
     (`hardsubs.align_words`), so a turn ends where its last word ends, not where the picture
     changed; a cue no word matched keeps its own times."""
-    out: list[SpeakerLine] = []
+    return lines_with_groups(words, turns, cues, joiner, min_cue_conf)[0]
+
+
+def lines_with_groups(
+    words: list[Word],
+    turns: list[Turn],
+    cues: list[HardsubCue] | None = None,
+    joiner: str = " ",
+    min_cue_conf: float = 0.6,
+) -> tuple[list[SpeakerLine], list[int | None]]:
+    """`lines`, and for each line the index of its group of cues (None: a line no cue holds).
+    The same cues give the same groups whatever the words: the lines of the cues alone (no
+    words yet, M19's early readings) and those with the words match group by group."""
+    out: list[tuple[SpeakerLine, int | None]] = []
     index = TurnIndex(turns)
     cues = [c for c in cues or [] if c.conf >= min_cue_conf and c.text.strip()]
     if not cues:
         for p in _pieces(words, turns, joiner, index):
             t0, t1 = p[0].start_ms, p[-1].end_ms
-            out.append(SpeakerLine(start_ms=t0, end_ms=t1, text=_text(p, joiner),
-                                   voice=voice_under(t0, t1, turns, index)))  # fmt: skip
-        return out
+            out.append((SpeakerLine(start_ms=t0, end_ms=t1, text=_text(p, joiner),
+                                    voice=voice_under(t0, t1, turns, index)), None))  # fmt: skip
+        return [ln for ln, _ in out], [g for _, g in out]
     groups: list[list[int]] = []  # one line per run of identical consecutive cues
     for j, c in enumerate(cues):
         last = cues[groups[-1][-1]] if groups else None
@@ -143,8 +156,8 @@ def lines(
             t1 = max(words[i].end_ms for i in ws_)
         else:
             t0, t1 = cues[js[0]].start_ms, cues[js[-1]].end_ms
-        out.append(SpeakerLine(start_ms=t0, end_ms=t1, text=cues[js[0]].text,
-                               voice=voice_under(t0, t1, turns, index)))  # fmt: skip
+        out.append((SpeakerLine(start_ms=t0, end_ms=t1, text=cues[js[0]].text,
+                                voice=voice_under(t0, t1, turns, index)), g))  # fmt: skip
     # speech no cue holds: runs of unaligned words, kept when they lie outside the cues' time
     run: list[Word] = []
     for w, o in [*zip(words, owner, strict=True), (None, 0)]:
@@ -157,10 +170,42 @@ def lines(
             spoken = sum(max(1, x.end_ms - x.start_ms) for x in p)
             if 1 - min(1.0, covered / spoken) >= UNCAPTIONED_MIN:
                 voice = voice_under(t0, t1, turns, index)
-                out.append(SpeakerLine(start_ms=t0, end_ms=t1, text=_text(p, joiner), voice=voice,
-                                       captioned=False))  # fmt: skip
+                out.append((SpeakerLine(start_ms=t0, end_ms=t1, text=_text(p, joiner),
+                                        voice=voice, captioned=False), None))  # fmt: skip
         run = []
-    return sorted(out, key=lambda ln: (ln.start_ms, ln.end_ms))
+    out.sort(key=lambda x: (x[0].start_ms, x[0].end_ms))
+    return [ln for ln, _ in out], [g for _, g in out]
+
+
+def carry_over(
+    early: Attribution, early_groups: list[int | None], groups: list[int | None],
+    lines_: list[SpeakerLine],
+) -> Attribution:  # fmt: skip
+    """A reading of the cues' lines (`lines_with_groups` without words) given to the final
+    lines: a line of a cue group takes that group's speaker; a line no cue holds takes the
+    character its voice carries most among the cue lines (unsure). M19: the readings start
+    while the turns are still being transcribed."""
+    at = {g: i for i, g in enumerate(early_groups) if g is not None}
+    speaker: list[str | None] = []
+    sure: list[bool] = []
+    for g in groups:
+        i = at.get(g) if g is not None else None
+        speaker.append(early.speaker[i] if i is not None else None)
+        sure.append(early.sure[i] if i is not None else False)
+    by_voice: dict[str, Counter] = {}
+    for ln, who in zip(lines_, speaker, strict=True):
+        if who is not None:
+            by_voice.setdefault(ln.voice, Counter())[who] += 1
+    overall = Counter(w for w in speaker if w is not None)
+    first = overall.most_common(1)[0][0] if overall else (
+        early.characters[0].id if early.characters else "P1")  # fmt: skip
+    filled = []
+    for ln, who in zip(lines_, speaker, strict=True):
+        if who is None:
+            c = by_voice.get(ln.voice)
+            who = c.most_common(1)[0][0] if c else first
+        filled.append(who)
+    return Attribution(characters=early.characters, speaker=filled, sure=sure)
 
 
 def gender_conflicts(
