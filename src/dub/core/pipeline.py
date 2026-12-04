@@ -2679,6 +2679,59 @@ async def _early_readings(
     return EarlyReadings(cues=cues, groups=groups, readings=got) if got else None
 
 
+async def _carried_readings(
+    cx: Ctx, early: EarlyReadings, groups: list[int | None], lines: list[SpeakerLine],
+    voices: list[SpeakerVoice], src_lang: str, log: Callable[[str], None],
+) -> tuple[Attribution, float, int]:  # fmt: skip
+    """The early readings given to the lines made with the words: voted on the lines of the
+    subtitles, then one reading of the lines no subtitle holds, each shown with the lines
+    around it and their speakers (text.speakers with `given`). On the 38-minute drama those
+    were 55 of 791 lines, mostly 嗯/好/耶: by their voice alone they went to a character the
+    readings made of the background sounds (A/B against reading every line: B-cubed 0.905).
+    Returns the attribution, the readings' agreement and how many lines were read after."""
+    at = {g: i for i, g in enumerate(early.groups) if g is not None}
+    cap = [i for i, g in enumerate(groups) if g is not None and g in at]
+    sub = [
+        Attribution(characters=a.characters, speaker=[a.speaker[at[groups[i]]] for i in cap],
+                    sure=[a.sure[at[groups[i]]] for i in cap])
+        for a in early.readings
+    ]  # fmt: skip
+    voted, agreement = speaker_ops.vote(sub)
+    given = [""] * len(lines)
+    sure = [False] * len(lines)
+    for k, i in enumerate(cap):
+        given[i], sure[i] = voted.speaker[k], voted.sure[k]
+    todo = [i for i, g in enumerate(given) if not g]
+    chars = list(voted.characters)
+    if todo:
+        try:
+            fill: Attribution = await cx.call(
+                "text.speakers",
+                SpeakersReq(lang=src_lang, lines=lines, voices=voices, given=given, known=chars),
+            )
+            have = {c.id for c in chars}
+            chars += [c for c in fill.characters if c.id not in have]
+            for i in todo:
+                given[i], sure[i] = fill.speaker[i], fill.sure[i]
+        except (RoutingError, ProviderError) as e:
+            log(f"      who says each line: the lines no subtitle holds go by their voice "
+                f"({str(e)[:160]})")  # fmt: skip
+            by_voice = speaker_ops.carry_over(
+                Attribution(characters=chars, speaker=[given[i] for i in cap],
+                            sure=[sure[i] for i in cap]),
+                [groups[i] for i in cap], groups, lines,
+            )  # fmt: skip
+            for i in todo:
+                given[i] = by_voice.speaker[i]
+    used = set(given)
+    return (
+        Attribution(characters=[c for c in chars if c.id in used] or chars, speaker=given,
+                    sure=sure),
+        agreement,
+        len(todo),
+    )  # fmt: skip
+
+
 async def _attribute_speakers(
     cx: Ctx,
     diar: Diarization,
@@ -2702,10 +2755,12 @@ async def _attribute_speakers(
     lines, groups = speaker_ops.lines_with_groups(words, diar.turns, cues, joiner)
     if len(lines) < 2:
         return diar, {}
-    by_voice = 0
+    filled = 0
     if early is not None:
-        got = [speaker_ops.carry_over(a, early.groups, groups, lines) for a in early.readings]
-        by_voice = sum(1 for g in groups if g is None)
+        attr, agreement, filled = await _carried_readings(
+            cx, early, groups, lines, voices, src_lang, log
+        )
+        got = early.readings
     else:
         got = await _speaker_readings(cx, lines, voices, src_lang, log)
     if not got:
@@ -2715,13 +2770,14 @@ async def _attribute_speakers(
             "voices alone, which merge similar voices (check them on the review page)"
         )
         return diar, {"failed": True}
-    attr, agreement = speaker_ops.vote(got)
+    if early is None:
+        attr, agreement = speaker_ops.vote(got)
     turns, stats = speaker_ops.fuse(lines, attr, voices)
     stats["readings"] = len(got)
     stats["agreement"] = round(agreement, 3)
     if early is not None:
         stats["early"] = True
-        stats["lines_by_voice"] = by_voice
+        stats["lines_read_after"] = filled
     # each line and who says it (analysis, A/Bs of the readings): job_dir/speakers.json
     stats["attribution"] = {"lines": [ln.model_dump() for ln in lines], "speaker": attr.speaker,
                             "sure": attr.sure}  # fmt: skip
@@ -2735,8 +2791,8 @@ async def _attribute_speakers(
         f"{stats['moved']} lines moved off the voice clusters ({people}); "
         f"{len(got)} readings agree on {agreement:.0%} of the lines")  # fmt: skip
     if early is not None:
-        log(f"      (read from the subtitles while the turns were transcribed; {by_voice} lines "
-            f"no subtitle holds took the character of their voice)")  # fmt: skip
+        log(f"      (read from the subtitles while the turns were transcribed; the {filled} "
+            f"lines no subtitle holds read afterwards)")  # fmt: skip
     speakers = sorted({t.speaker for t in turns}, key=lambda s: int(s[1:]))
     return Diarization(turns=turns, speakers=speakers), {**stats, "applied": True}
 

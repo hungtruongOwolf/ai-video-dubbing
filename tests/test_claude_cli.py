@@ -569,3 +569,40 @@ def test_a_script_of_one_window_keeps_its_call_key():
     assert call_key(**kw, request=req) != call_key(
         **kw, request=req.model_copy(update={"cast_first": "hash"})
     )
+
+
+def test_speakers_with_given_lines_read_only_the_others(cfg, ctx, monkeypatch):
+    """M19 (early readings): lines already attributed are shown with their speaker and kept;
+    undecided lines close together share a window (context_lines 1: within 2 lines), every
+    window at once, no cast call; a new character the windows name gets an id of its own."""
+    from dub.contracts.v1 import Character
+
+    req = _speakers_req(12).model_copy(update={
+        "given": ["P1", "P2", "", "P1", "P2", "P1", "P2", "P1", "", "", "P2", "P1"],
+        "known": [Character(id="P1", who="the employer"), Character(id="P2", who="the nurse")],
+    })  # fmt: skip
+    seen = []
+    lock = threading.Lock()
+
+    def runner(cmd, stdin, env, timeout):
+        with lock:
+            seen.append(stdin)
+        a = _window_of(stdin)
+        rows = re.search(r"\[DECIDE\]\n(.*?)\[/DECIDE\]", stdin, re.S).group(1).splitlines()
+        out = {"characters": [_char("P9", "a steward", "male")],
+               "lines": [{"line": a + k, "speaker": "P9", "sure": True}
+                         for k in range(len(rows))]}  # fmt: skip
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(ok(out)), "")
+
+    monkeypatch.setattr(ClaudeCLI, "runner", staticmethod(runner))
+    res = ClaudeCLI(cfg.providers["claude_cli"]).run("text.speakers", req, _speakers_ctx(ctx))
+    assert not any("[SCRIPT]" in s for s in seen)  # the cast is given
+    assert sorted(_window_of(s) for s in seen) == [2, 8]  # lines 8 and 9 share a window
+    assert all("= P1" in s and "already attributed" in s for s in seen)
+    new = next(c.id for c in res.characters if c.who == "a steward")
+    assert new not in ("P1", "P2")
+    want = list(req.given)
+    for i in (2, 8, 9):
+        want[i] = new
+    assert res.speaker == want
+    assert [res.sure[i] for i in (0, 2)] == [True, True]

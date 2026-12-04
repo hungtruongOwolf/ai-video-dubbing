@@ -204,6 +204,11 @@ class SpeakersReq(Model):
     cast_first: str | None = None
     # M19: the lines of each window read at once, cast first (None: the engine's own window)
     cast_window: int | None = None
+    # M19 (early readings): the speaker of each line already decided ("" = to decide) and the
+    # characters already named; only the undecided lines are read, with those around them
+    # shown with their speaker. Empty (left out of the call key): every line is read.
+    given: list[str] = Field(default_factory=list)
+    known: list[Character] = Field(default_factory=list)
 
 
 class Character(Model):

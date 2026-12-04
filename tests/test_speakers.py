@@ -244,7 +244,7 @@ def test_readings_of_the_cues_alone_carry_over_to_the_lines_with_their_words():
 def test_early_readings_from_the_subtitles_give_the_lines_their_speakers(cfg, tmp_path):
     """M19 (speakers.early_from_subtitles): readings of the cues alone, given to the lines
     made later with the words, end in the same turns as reading those lines (fake engines:
-    one character per voice), and the speech no cue holds goes by its voice."""
+    one character per voice), and the speech no cue holds is read afterwards."""
     import asyncio
 
     import numpy as np
@@ -289,7 +289,7 @@ def test_early_readings_from_the_subtitles_give_the_lines_their_speakers(cfg, tm
     assert [(t.speaker, t.start_ms, t.end_ms) for t in d_early.turns] == [
         (t.speaker, t.start_ms, t.end_ms) for t in d_late.turns
     ]
-    assert s_early["early"] and s_early["lines_by_voice"] == 1 and "early" not in s_late
+    assert s_early["early"] and s_early["lines_read_after"] == 1 and "early" not in s_late
     assert s_early["attribution"]["speaker"] == s_late["attribution"]["speaker"]
     assert any("read from the subtitles" in m for m in log)
 
