@@ -1161,10 +1161,12 @@ async def run_job(
     async def translate_units(
         win: list[Unit], before: list[Unit], after: list[Unit], feedback: dict | None, subject: str
     ) -> None:
-        """One window. When every try leaves lines out (the 38-minute drama: Whisper heard
-        "by bwd6" in a 520 ms gap with no subtitle, and the translator rightly left it empty,
-        three times), its two halves are asked again; a single line still left empty is kept
-        in the original audio and flagged, instead of failing the job."""
+        """One window. Lines the translator left out while it translated the others are asked
+        for again alone, with the window around them as context (M19). When every try leaves
+        lines out (the 38-minute drama: Whisper heard "by bwd6" in a 520 ms gap with no
+        subtitle, and the translator rightly left it empty, three times), its two halves are
+        asked again; a single line still left empty is kept in the original audio and flagged,
+        instead of failing the job."""
         before, after = before[-ctx_n:] if ctx_n else [], after[:ctx_n]
         req = TranslateReq(
             src_lang=src_lang,
@@ -1207,6 +1209,14 @@ async def run_job(
                 if old is not None and not old.done():
                     old.cancel()  # voicing ahead of the translation this one replaces
                 prefetched[tr.unit_id] = asyncio.create_task(prefetch(u_v, tr))
+        left = [i for i, u in enumerate(win) if u.id in set(batch.missing)]
+        if left and len(left) < len(win):
+            log(f"      {len(left)} of {len(win)} lines left out of {subject}: asked for alone")
+            await asyncio.gather(*(
+                translate_units([win[i]], before + win[:i], win[i + 1 :] + after, feedback,
+                                f"{subject}m{i}")
+                for i in left
+            ))  # fmt: skip
 
     await asyncio.gather(*(translate_window(k, w) for k, w in sorted(groups.items())))
 

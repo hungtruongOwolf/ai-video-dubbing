@@ -245,17 +245,28 @@ def test_llm_sentence_boundaries_in_windows(cfg, ctx, calls):
     assert "w1{1} <pause 0.9 s>" in first and "[DECIDE]" in first and "Context after:" in first
 
 
-def test_an_incomplete_translation_is_a_retryable_error(cfg, ctx, calls):
+def test_an_incomplete_translation_keeps_its_lines_and_names_the_missing(cfg, ctx, calls):
+    """M19: a line left out while the others came back: the others are kept and the missing
+    one named (the core asks for it alone); nothing translated: a retryable error."""
     calls(ok({"lines": [{"unit_id": "u1", "listener": None, "self_term": None,
                          "other_term": None, "target": "Xin chào.", "short": "Chào.",
-                         "long": "Xin chào bạn.", "note": None}]}))  # fmt: skip
+                         "long": "Xin chào bạn.", "note": None},
+                        {"unit_id": "u3", "listener": None, "self_term": None,
+                         "other_term": None, "target": "", "short": "", "long": "",
+                         "note": None}]}))  # fmt: skip
     req = TranslateReq(
         src_lang="en", tgt_lang="vi",
-        units=[unit("u1", "S1", "Hello.", 0), unit("u2", "S1", "Bye.", 3000)],
+        units=[unit("u1", "S1", "Hello.", 0), unit("u2", "S1", "Bye.", 3000),
+               unit("u3", "S1", "See you.", 6000)],
         context=ContextSheet(),
     )  # fmt: skip
+    batch = ClaudeCLI(cfg.providers["claude_cli"]).run("mt.translate", req, ctx)
+    assert [t.unit_id for t in batch.items] == ["u1"] and batch.missing == ["u2", "u3"]
+    calls(ok({"lines": []}))
     with pytest.raises(ProviderError) as e:
-        ClaudeCLI(cfg.providers["claude_cli"]).run("mt.translate", req, ctx)
+        ClaudeCLI(cfg.providers["claude_cli"]).run(
+            "mt.translate", req.model_copy(update={"units": req.units[1:]}), ctx
+        )
     assert e.value.kind == "bad_output" and e.value.retryable and "u2" in str(e.value)
 
 
@@ -319,8 +330,8 @@ def test_a_wordless_line_may_come_back_empty():
     batch = to_batch(out, req)
     b = next(t for t in batch.items if t.unit_id == "b")
     assert b.target == "啊啊啊" and b.note == "kept in the original audio"
-    with pytest.raises(Exception, match="incomplete"):  # a real line still must come back
-        to_batch(out, req.model_copy(update={"wordless": []}))
+    # a real line must still come back: named missing (the core asks for it alone)
+    assert to_batch(out, req.model_copy(update={"wordless": []})).missing == ["b"]
 
 
 # ---------------------------------------------------------------- text.speakers, parallel windows

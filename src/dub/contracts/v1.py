@@ -452,6 +452,9 @@ class Translation(Model):
 
 class TranslationBatch(Model):
     items: list[Translation]
+    # M19: lines of the request the translator left out or empty while it translated the rest
+    # (the core asks for them alone, keeping the others)
+    missing: list[str] = Field(default_factory=list)
 
 
 class RewriteReq(Model):

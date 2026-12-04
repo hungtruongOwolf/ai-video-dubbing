@@ -291,6 +291,39 @@ def test_a_line_the_translator_keeps_leaving_empty_is_kept_original(demo, tmp_pa
     assert 1 in asked and max(asked) > 1  # the window first, then its halves down to the line
 
 
+def test_a_line_left_out_of_a_window_is_asked_for_alone(demo, tmp_path, monkeypatch):
+    """M19: the translator leaves one line out of a window and translates the rest: the rest
+    is kept and the line asked for alone (with its window as context), not the window again
+    whole and in halves (~100 s of the drama's critical path)."""
+    from dub.providers.fake import FakeMT
+
+    real = FakeMT.op_mt_translate
+    asked: list[tuple[list[str], list[str]]] = []  # (units, context before) of each call
+
+    def translate(self, req, ctx):
+        asked.append(([u.text for u in req.units], [u.id for u in req.before]))
+        out = real(self, req, ctx)
+        if len(req.units) > 1:
+            bad = [u.id for u in req.units if "Thank you, Lan" in u.text]
+            out = out.model_copy(
+                update={"items": [t for t in out.items if t.unit_id not in bad], "missing": bad}
+            )
+        return out
+
+    monkeypatch.setattr(FakeMT, "op_mt_translate", translate)
+    ws = tmp_path / "ws"
+    assert run(demo, ws, "--speakers", "2") == 0
+    job = next(p for p in (ws / "jobs").iterdir() if p.is_dir())
+    m = json.loads((job / "metrics.json").read_text(encoding="utf-8"))
+    assert not m.get("untranslated_original")
+    units = json.loads((job / "units.json").read_text(encoding="utf-8"))
+    line = next(u for u in units if "Thank you, Lan" in u["unit"]["text"])
+    assert line["placement"]["variant"] != "original" and "[vi]" in line["placement"]["text"]
+    with_it = [(u, b) for u, b in asked if any("Thank you, Lan" in t for t in u)]
+    assert [len(u) for u, _ in with_it] == [12, 1]  # its window once, then the line alone
+    assert with_it[1][1]  # with the lines before it as context
+
+
 def test_short_wordings_are_checked_while_the_forms_of_address_are_fixed(
     demo, tmp_path, monkeypatch
 ):

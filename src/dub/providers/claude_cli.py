@@ -576,17 +576,20 @@ def to_batch(out: LLMTranslation, req: TranslateReq) -> TranslationBatch:
         for t in items
     ]  # fmt: skip
     # Every line must come back, translated: a missing or empty line would otherwise be voiced
-    # in the source language. Retryable: the core asks again (the answer varies).
+    # in the source language. Some lines translated: they are kept and the core asks for the
+    # missing ones alone (M19: the drama's window with one line the translator kept leaving
+    # empty was asked again whole, then in halves, ~100 s of the critical path). None
+    # translated: retryable, the core asks again (the answer varies).
     got = {t.unit_id for t in items if t.target.strip()}
     missing = sorted(wanted - got)
-    if missing:
+    if missing and not got:
         raise ProviderError(
             f"translation incomplete: {len(missing)} of {len(wanted)} lines missing or empty "
             f"({', '.join(missing[:5])})",
             kind="bad_output",
             retryable=True,
         )
-    return TranslationBatch(items=items)
+    return TranslationBatch(items=[t for t in items if t.unit_id in got], missing=missing)
 
 
 # ---------------------------------------------------------------- the provider
