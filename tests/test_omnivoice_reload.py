@@ -52,6 +52,7 @@ def test_flashinfer_param_reloads_the_model(cfg, tmp_path, monkeypatch):
     for name, mod in stubs.items():
         monkeypatch.setitem(sys.modules, name, mod)
     monkeypatch.setattr(tts_omnivoice, "_install_sampler", lambda: None)
+    monkeypatch.setattr("dub.providers.hub.snapshot", lambda repo, revision=None, **kw: repo)
     _FakeModel.loads = []
 
     m = cfg.providers["omnivoice"]

@@ -89,13 +89,14 @@ class SaTBoundaries:
         self.sat: Any = None
 
     def load(self, ctx: RunCtx) -> None:
-        from huggingface_hub import snapshot_download
         from wtpsplit import SaT
 
+        from dub.providers.hub import snapshot
+
         p = ctx.params
-        path = snapshot_download(
+        path = snapshot(
             p["model"],
-            revision=p.get("revision"),
+            p.get("revision"),
             cache_dir=os.environ.get("DUB_HF_CACHE"),
             allow_patterns=["config.json", "model.safetensors"],  # skip the ONNX copies
         )

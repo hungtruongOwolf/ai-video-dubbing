@@ -29,7 +29,8 @@ description: Operate the Runpod GPU pod and its network volume safely - rent and
   3. NEVER delete the volume itself. With the software on the volume (`software_on_volume:
      true`, the default) NEVER delete `/workspace/dub/uv-cache` (the environments symlink into
      it) or the `hf` model cache. With it on the pod's own disk (false), the volume holds
-     only `ws/` (the cache and jobs), `logs/` and `experiments/`.
+     `ws/` (the cache and jobs), `logs/`, `experiments/` and the model weights (`hf/`,
+     `models/`; never delete them: a boot that has to download them can hang for 25 min).
 - **Secrets**: the Claude token is the Runpod secret `claude_code_oauth_token`; never echo it,
   never set ANTHROPIC_API_KEY on the pod.
 

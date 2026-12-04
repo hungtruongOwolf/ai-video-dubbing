@@ -60,7 +60,6 @@ class AgeGenderVoice:
     def load(self, ctx: RunCtx) -> None:
         import torch
         import torch.nn as nn
-        from huggingface_hub import snapshot_download
         from transformers import Wav2Vec2Processor
         from transformers.models.wav2vec2.modeling_wav2vec2 import (
             Wav2Vec2Model,
@@ -92,9 +91,11 @@ class AgeGenderVoice:
                 return self.age(hidden), torch.softmax(self.gender(hidden), dim=1)
 
         p = ctx.params
-        path = snapshot_download(
+        from dub.providers.hub import snapshot
+
+        path = snapshot(
             p["model"],
-            revision=p.get("revision"),
+            p.get("revision"),
             cache_dir=os.environ.get("DUB_HF_CACHE"),
             allow_patterns=["config.json", "model.safetensors", "preprocessor_config.json",
                             "vocab.json"],

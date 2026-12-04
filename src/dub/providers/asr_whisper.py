@@ -86,12 +86,11 @@ class FasterWhisperASR:
 
     def load(self, ctx: RunCtx) -> None:
         from faster_whisper import WhisperModel
-        from huggingface_hub import snapshot_download
+
+        from dub.providers.hub import snapshot
 
         p = ctx.params
-        path = snapshot_download(
-            p["model"], revision=p.get("revision"), cache_dir=os.environ.get("DUB_HF_CACHE")
-        )
+        path = snapshot(p["model"], p.get("revision"), cache_dir=os.environ.get("DUB_HF_CACHE"))
         key = (path, p.get("device", "cuda"), p.get("compute_type", "float16"))
         with _MODELS_LOCK:
             if key not in _MODELS:

@@ -52,12 +52,13 @@ class Emotion2Vec:
 
     def load(self, ctx: RunCtx) -> None:
         from funasr import AutoModel
-        from huggingface_hub import snapshot_download
+
+        from dub.providers.hub import snapshot
 
         p = ctx.params
-        path = snapshot_download(
+        path = snapshot(
             p["model"],
-            revision=p.get("revision"),
+            p.get("revision"),
             cache_dir=os.environ.get("DUB_HF_CACHE"),
             allow_patterns=["config.yaml", "configuration.json", "model.pt", "tokens.txt"],
         )

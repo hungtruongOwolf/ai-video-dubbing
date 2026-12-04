@@ -26,7 +26,8 @@ the milestones, each with what was measured.
   recreate it at the new commit (the pod runs the **pushed** HEAD: commit and push first).
 - With the software on the volume (`software_on_volume: true`, the default) NEVER delete
   `/workspace/dub/uv-cache`: the environments symlink into it. This account runs it on the
-  pod's own disk (pod.local.yaml): the volume holds only `ws/`, `logs/`, `experiments/`.
+  pod's own disk (pod.local.yaml): the volume holds `ws/`, `logs/`, `experiments/` and the
+  model weights (`hf/`, `models/`, ~15 GB: a boot that downloaded them could hang for 25 min).
 - Freeing the volume: `dub gc --remote` deletes only unreferenced files; evicting old audio
   results (`--older-than-hours N`) needs the user's yes. Growing the volume is a monthly charge:
   ask first.

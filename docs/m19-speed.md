@@ -797,3 +797,13 @@ was not the cause: the worker never got as far as loading OmniVoice.
   read afterwards in one text.speakers call that sees their neighbours' speakers and the known
   cast (`SpeakersReq.given`/`known`). Unit-tested; its pod measurement was stopped twice (the
   laptop ran short of memory, then the model downloads above), so the option stays off.
+
+Later the same night a 4090 with every weight on the volume still did not boot in 25 minutes:
+four workers "starting", ECAPA's 80 MB among them, while the 4090 before it (same volume, same
+code) was ready after 220 s. Reading 80 MB from the volume takes seconds; what every one of
+those loads did first was `snapshot_download`, which asks the Hub for the file list on every
+call, cached or not. `dub.providers.hub.snapshot` now loads a pinned commit that was
+downloaded whole once (a mark file in its snapshot folder) without the Hub; a copy without
+the mark (downloaded before the marks) waits for the Hub 60 s at most, then is used as it is.
+Every pinned model goes through it, OmniVoice too (from its local folder, as the candidates
+already did); the call keys do not change.

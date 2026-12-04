@@ -57,13 +57,12 @@ class EcapaSpeaker:
         self.enc: Any = None
 
     def load(self, ctx: RunCtx) -> None:
-        from huggingface_hub import snapshot_download
         from speechbrain.inference.speaker import EncoderClassifier
 
+        from dub.providers.hub import snapshot
+
         p = ctx.params
-        path = snapshot_download(
-            p["model"], revision=p.get("revision"), cache_dir=os.environ.get("DUB_HF_CACHE")
-        )
+        path = snapshot(p["model"], p.get("revision"), cache_dir=os.environ.get("DUB_HF_CACHE"))
         save = os.path.join(os.environ.get("DUB_MODELS", "/tmp"), "ecapa", p["revision"][:12])
         self.enc = EncoderClassifier.from_hparams(
             source=path, savedir=save, run_opts={"device": p.get("device", "cuda")}

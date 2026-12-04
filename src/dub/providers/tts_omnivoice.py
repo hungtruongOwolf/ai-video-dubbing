@@ -109,12 +109,12 @@ class OmniVoiceTTS:
         kwargs: dict[str, Any] = {"device_map": "cuda:0", "dtype": torch.float16}
         if p.get("revision"):
             kwargs["revision"] = p["revision"]
-        model = p.get("model", "k2-fsa/OmniVoice")
-        if p.get("cache_dir"):  # a candidate's weights on the pod's own disk, not the volume
-            from huggingface_hub import snapshot_download
+        from dub.providers.hub import snapshot
 
-            model = snapshot_download(model, revision=kwargs.pop("revision", None),
-                                      cache_dir=p["cache_dir"])  # fmt: skip
+        # the local folder first: from_pretrained by name asks the Hub even for cached weights
+        # (a candidate's weights in its cache_dir on the pod's own disk, not the volume)
+        model = snapshot(p.get("model", "k2-fsa/OmniVoice"), kwargs.pop("revision", None),
+                         cache_dir=p.get("cache_dir"))  # fmt: skip
         self.model = OmniVoice.from_pretrained(model, **kwargs)
         if p.get("flashinfer"):
             from omnivoice.models.omnivoice_flashinfer import apply_flashinfer

@@ -77,10 +77,11 @@ class ChunkFormerCTC:
 
     def load(self, ctx: RunCtx) -> None:
         from chunkformer import ChunkFormerModel
-        from huggingface_hub import snapshot_download
+
+        from dub.providers.hub import snapshot
 
         p = ctx.params
-        d = snapshot_download(p["model"], revision=p["revision"], allow_patterns=FILES)
+        d = snapshot(p["model"], p["revision"], allow_patterns=FILES)
         self.model = ChunkFormerModel.from_pretrained(d).to("cuda").eval()
         self.pieces = {int(k): v for k, v in self.model.char_dict.items()}
 
