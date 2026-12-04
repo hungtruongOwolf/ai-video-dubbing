@@ -148,7 +148,9 @@ speakers:
   # attribution against the one-after-the-other one B-cubed 0.975, what one reading moves
   # from the next (0.975 one after the other, 0.971 at once). Short videos keep their keys.
   parallel_windows: true
-  # M19 trial: those windows of 100 lines (300: the engine's own), every one at once
+  # M19: those windows of 100 lines (300: the engine's own), every one at once. The drama
+  # (791 lines, fresh, 2026-12-04): the readings' window 85 -> 47 s, "finding who speaks
+  # when" 190 -> 152 s; the 3 readings agree on 98% of the lines (97% on the 5 runs with 300)
   cast_window_lines: 100
 
 translate:

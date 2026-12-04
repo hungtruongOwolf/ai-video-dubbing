@@ -26,8 +26,10 @@ description: Operate the Runpod GPU pod and its network volume safely - rent and
      (`dub gc --remote --older-than-hours 12`: transcripts and translations stay, old videos'
      audio is recomputed if re-dubbed; it also drops the audio of old A/B arms) and growing the
      volume ($0.07/GB/month, a standing charge).
-  3. NEVER delete `/workspace/dub/uv-cache` (the environments symlink into it), the `hf`
-     model cache, or the volume itself.
+  3. NEVER delete the volume itself. With the software on the volume (`software_on_volume:
+     true`, the default) NEVER delete `/workspace/dub/uv-cache` (the environments symlink into
+     it) or the `hf` model cache. With it on the pod's own disk (false), the volume holds
+     only `ws/` (the cache and jobs), `logs/` and `experiments/`.
 - **Secrets**: the Claude token is the Runpod secret `claude_code_oauth_token`; never echo it,
   never set ANTHROPIC_API_KEY on the pod.
 

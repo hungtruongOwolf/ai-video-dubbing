@@ -636,3 +636,60 @@ under 0.02. From the 14 runs kept on 2026-12-04: en-address 0.020, vi-documentar
 zh-interview 0.032, es-spontaneous 0.038, ja-conversation 0.052, zh-short-drama 0.055,
 zh-drama and zh-cartoon 0.093. Replayed on the runs kept: the false alarm on zh-short-drama's
 0.825 -> 0.798 goes away; the bad run of steps=32 still fails on its 15 other measures.
+
+### 2026-12-04: the volume freed, the separation crash explained, more of the critical path
+
+**The old software deleted from the volume** (the owner's yes): uv-cache, envs, hf, models,
+cache, repo, bin moved aside then removed with 24 parallel `rm` (1178 entries at depth 3):
+127 s. The volume now holds ws 8.4 GB, experiments 320 MB, logs 75 MB: 8.8 of 100 GB. The
+same morning, before it, main's fresh drama ran to the end and failed persisting its results:
+`OSError: [Errno 122] Disk quota exceeded` (the volume full: 82 GB of software + ws).
+
+**The separation crash of 2026-12-03 19:04 UTC, explained** (sep.log and bootstrap.log on the
+volume): the worker logged "Processing file ... Detected input bit depth" for the 38-minute
+drama and nothing after, not even its progress bar's first line; no restart in dubd's log
+(the process lived on); every try "closed without a response"; the same file separated in
+55 s and 53 s at 19:24 and 19:33 on other pods. The worker's log was on the nearly full volume
+(software on the volume then): the progress bar's first write raised Disk quota exceeded
+inside the call, the handler's error report failed the same way, and the connection closed.
+Fixed: worker stdout/stderr wrapped (`SafeStream`, a failed write is dropped), TQDM_DISABLE=1
+in the workers; and the logs are on the pod's own disk now.
+
+**A line the translator keeps leaving out** (main, 2026-12-04): u0427980-S3's window was
+asked 3 times whole (02:02:10-02:02:51), 3 times in halves (-02:03:22), 3 times in quarters
+(-02:03:50): the first translation pass took 104 s instead of 28-56 s. Now the lines that came
+back are kept and the missing ones asked for alone (TranslationBatch.missing).
+
+**The quiet sound before a line ("lead") is not cut**: in kit nghe-dau-cau the owner heard an
+extra sound in 1 of the 8 "lead" takes and in 1 of the 8 clean ones: the measure does not
+tell them apart. The islands (a short burst, then silence) were heard in 13 of 18 (short 4/6,
+mid 6/6, long 3/6): those are the ones the stray cut removes.
+
+**The fresh drama, each arm on a warm pod (2026-12-04, RTX PRO 4500):**
+
+| | main (84bff83: 32 LLM calls) | speed-b (7711b3f) |
+|---|---:|---:|
+| wall | 498.0 s | **476.0 s** |
+| finding who speaks when | 190.4 s (readings' window 85 s) | **151.8 s** (47 s) |
+| translating | 108.6 s | 97.8 s (the short checks from 270 s, beside the rounds) |
+| voicing and fitting | 74.2 s | 103.8 s |
+| TTS takes / back-checks / rewrites | 1594 / 1325 / 64 | 1670 / 1410 / 87 |
+| readings agree on | 97% | 98% |
+| eval (vs the 12-03 baseline) | | PASS (81 same, 7 better, 0 worse) |
+
+speed-b = the short wordings checked beside the address rounds, the speakers' windows of
+100 lines (`speakers.cast_window_lines`), lines left out of a window asked for alone, and the
+workers' safe logs. The 16-call runs took 515 and 501 s. The voicing stage took 30 s longer
+with 5% more TTS takes (another translation, 87 rewrites against 64-101 on the other runs):
+translation and voicing are now one GPU-bound phase (from translating to the end of voicing:
+183 s main, 201 s speed-b), so a translation that ends sooner moves voicing work into the
+voicing stage instead of saving it. The saving that holds is the speakers' 38 s, before
+everything else. At 476 s for 37.9 min, a 60-minute video is ~12.5 min on this GPU.
+
+Where the time goes now (speed-b): separation + transcription 59 s, turn-by-turn
+transcription + subtitles + speakers 152 s, script reading 25 s, translation + voicing 201 s
+(GPU-bound), mix 33 s. Of the 1670 TTS takes (the job's trace): 864 build the self-references
+(each actor's voice saying Vietnamese, ~55 clips with their emotions, each candidate
+back-checked), 784 voice the 498 lines (1.6 per line), 22 calibrate. The self-references are
+the voicing phase's largest GPU work: the next lever (rounds of 4 cut 12% of the TTS but
+lowered likeness 0.843 -> 0.832 and doubled QA failures, M19; a series reuses them).
