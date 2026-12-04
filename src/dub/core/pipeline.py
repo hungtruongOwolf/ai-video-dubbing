@@ -74,6 +74,7 @@ from dub.contracts.v1 import (
     ShortCheck,
     ShortCheckReq,
     ShortItem,
+    SpeakerLine,
     SpeakersReq,
     SpeakerVoice,
     SpeechRegions,
@@ -351,74 +352,111 @@ async def run_job(
             replay_key=spec.transcript_key,
         ),
     )
-    if whole_skipped and not (len(diar.speakers) > 1 and not spec.transcript_key):
-        words = await cx.call("asr.transcribe", whole)  # one voice after all: the whole file
-    if len(diar.speakers) > 1 and not spec.transcript_key:
-        # Several speakers: transcribe again turn by turn. A whole-file pass merges words
-        # across turns ("...keep my promises dad" took the next speaker's "Dad,") and the
-        # translator then picks the wrong listener (measured on the drama, E10).
-        log(f"      {len(diar.speakers)} speakers: transcribing turn by turn")
-        words = await cx.call(
-            "asr.transcribe",
-            TranscribeReq(
-                audio_key=media.a16k_key,
-                lang=src_lang,
-                clips=segment_ops.turn_clips(diar.turns, media.duration_ms),
-                # M19: decoded one after another. Batched (twice as fast) under subtitles, the
-                # eval's zh cases got worse word timings: zh-short-drama overflow 5 -> 12, onset
-                # p95 90 -> 200 ms, zh-drama likeness 0.799 -> 0.707 (same code otherwise)
-                batch_clips=False,
-            ),
-        )
-    asr_words = segment_ops.normalize_words(
-        sorted((w for w in words.words if w.w.strip()), key=lambda w: (w.start_ms, w.end_ms))
-    )
-    hardsub_stats: dict[str, Any] = {}
-    hardsub_ignored: dict[str, Any] = {}  # subtitles read but not the dialogue (reported only)
+    # the burned-in subtitles still being read on the laptop: waited for once, by whoever needs
+    # them first (the early readings below, or the correction after the transcription)
+    cues_task: asyncio.Task | None = None
     if hardsubs_wait is not None and base_lang(src_lang) == "zh":
-        t_wait = time.perf_counter()
-        cues = await asyncio.to_thread(hardsubs_wait)
-        waited = time.perf_counter() - t_wait
-        if cues is None:
-            log("      the burned-in subtitles did not arrive from the laptop: going on without")
-        else:
-            spec = dataclasses.replace(spec, hardsubs=cues)
-        if waited >= 1:
-            log(f"      waited {waited:.0f} s for the burned-in subtitles (read on the laptop)")
-    if spec.hardsubs:  # a text on screen for minutes is no subtitle line (a logo)
-        spec = dataclasses.replace(spec, hardsubs=hardsub_ops.subtitle_cues(spec.hardsubs))
-    if spec.hardsubs and base_lang(src_lang) == "zh":  # the subtitles in the picture win
-        fix: HardsubFix = await cx.local(
-            "text.hardsubs", hardsub_ops.correct,
-            HardsubReq(lang=src_lang, words=asr_words, cues=spec.hardsubs), HardsubFix,
-            with_cas=False,
-        )  # fmt: skip
-        if fix.agreement < hardsub_ops.AGREE_MIN:
-            # not the dialogue (a logo, a caption in another language): as if no subtitles
-            log(f"      text in the picture ignored: only {fix.agreement:.0%} of it is heard in "
-                f"the speech, so it is not the dialogue's subtitles")  # fmt: skip
-            hardsub_ignored = {"hardsub_cues": len(spec.hardsubs), "hardsub_ignored": True,
-                               "hardsub_agreement": fix.agreement}  # fmt: skip
-            spec = dataclasses.replace(spec, hardsubs=[])
-        else:
-            asr_words = fix.words
-            hardsub_stats = {"hardsub_cues": len(spec.hardsubs),
-                             "hardsub_corrected": fix.corrected, "hardsub_inserted": fix.inserted,
-                             "hardsub_coverage": fix.coverage,
-                             "hardsub_agreement": fix.agreement}  # fmt: skip
-            missed = f", {fix.inserted} lines the ASR missed added" if fix.inserted else ""
-            log(f"      burned-in subtitles: {fix.corrected} characters of the transcript "
-                f"corrected{missed} (the subtitles cover {fix.coverage:.0%} of the speech, "
-                f"{fix.agreement:.0%} of their text heard)")  # fmt: skip
-    # M8: who says each line, read from the script. The diarizer merges similar voices and
-    # misses quick exchanges; the turns it gave are replaced by one per line of dialogue.
-    speaker_stats: dict[str, Any] = {}
-    if not spec.speakers_hint and not spec.transcript_key:
-        covered = hardsub_stats.get("hardsub_coverage", 0) >= hardsub_ops.CAPTIONED_MIN
-        cues = spec.hardsubs if covered else None
-        diar, speaker_stats = await _attribute_speakers(
-            cx, diar, asr_words, cues, src_lang, src_lp.joiner, vocals16.audio_key, log
+        cues_task = asyncio.create_task(asyncio.to_thread(hardsubs_wait))
+    # M19 (speakers.early_from_subtitles): who says each line, read from the subtitles while
+    # the turns are transcribed (the LLM beside the GPU); the lines take those readings after
+    early_task: asyncio.Task | None = None
+    if (
+        cfg.dub.speakers.early_from_subtitles
+        and not spec.speakers_hint
+        and not spec.transcript_key
+        and base_lang(src_lang) == "zh"
+        and (spec.hardsubs or cues_task is not None)
+    ):
+        early_task = asyncio.create_task(_early_readings(
+            cx, diar, spec.hardsubs, cues_task, src_lang, src_lp.joiner, vocals16.audio_key, log,
+        ))  # fmt: skip
+    try:
+        if whole_skipped and not (len(diar.speakers) > 1 and not spec.transcript_key):
+            words = await cx.call("asr.transcribe", whole)  # one voice after all: the whole file
+        if len(diar.speakers) > 1 and not spec.transcript_key:
+            # Several speakers: transcribe again turn by turn. A whole-file pass merges words
+            # across turns ("...keep my promises dad" took the next speaker's "Dad,") and the
+            # translator then picks the wrong listener (measured on the drama, E10).
+            log(f"      {len(diar.speakers)} speakers: transcribing turn by turn")
+            words = await cx.call(
+                "asr.transcribe",
+                TranscribeReq(
+                    audio_key=media.a16k_key,
+                    lang=src_lang,
+                    clips=segment_ops.turn_clips(diar.turns, media.duration_ms),
+                    # M19: decoded one after another. Batched (twice as fast) under subtitles, the
+                    # eval's zh cases got worse word timings: zh-short-drama overflow 5 -> 12, onset
+                    # p95 90 -> 200 ms, zh-drama likeness 0.799 -> 0.707 (same code otherwise)
+                    batch_clips=False,
+                ),
+            )
+        asr_words = segment_ops.normalize_words(
+            sorted((w for w in words.words if w.w.strip()), key=lambda w: (w.start_ms, w.end_ms))
         )
+        hardsub_stats: dict[str, Any] = {}
+        hardsub_ignored: dict[str, Any] = {}  # subtitles read but not the dialogue (reported only)
+        if cues_task is not None:
+            t_wait = time.perf_counter()
+            cues = await _await_shared(cues_task)
+            waited = time.perf_counter() - t_wait
+            if cues is None:
+                log(
+                    "      the burned-in subtitles did not arrive from the laptop: going on without"
+                )
+            else:
+                spec = dataclasses.replace(spec, hardsubs=cues)
+            if waited >= 1:
+                log(f"      waited {waited:.0f} s for the burned-in subtitles (read on the laptop)")
+        if spec.hardsubs:  # a text on screen for minutes is no subtitle line (a logo)
+            spec = dataclasses.replace(spec, hardsubs=hardsub_ops.subtitle_cues(spec.hardsubs))
+        if spec.hardsubs and base_lang(src_lang) == "zh":  # the subtitles in the picture win
+            fix: HardsubFix = await cx.local(
+                "text.hardsubs", hardsub_ops.correct,
+                HardsubReq(lang=src_lang, words=asr_words, cues=spec.hardsubs), HardsubFix,
+                with_cas=False,
+            )  # fmt: skip
+            if fix.agreement < hardsub_ops.AGREE_MIN:
+                # not the dialogue (a logo, a caption in another language): as if no subtitles
+                log(f"      text in the picture ignored: only {fix.agreement:.0%} of it is "
+                    f"heard in the speech, so it is not the dialogue's subtitles")  # fmt: skip
+                hardsub_ignored = {"hardsub_cues": len(spec.hardsubs), "hardsub_ignored": True,
+                                   "hardsub_agreement": fix.agreement}  # fmt: skip
+                spec = dataclasses.replace(spec, hardsubs=[])
+            else:
+                asr_words = fix.words
+                hardsub_stats = {"hardsub_cues": len(spec.hardsubs),
+                                 "hardsub_corrected": fix.corrected,
+                                 "hardsub_inserted": fix.inserted,
+                                 "hardsub_coverage": fix.coverage,
+                                 "hardsub_agreement": fix.agreement}  # fmt: skip
+                missed = f", {fix.inserted} lines the ASR missed added" if fix.inserted else ""
+                log(f"      burned-in subtitles: {fix.corrected} characters of the transcript "
+                    f"corrected{missed} (the subtitles cover {fix.coverage:.0%} of the speech, "
+                    f"{fix.agreement:.0%} of their text heard)")  # fmt: skip
+        # M8: who says each line, read from the script. The diarizer merges similar voices and
+        # misses quick exchanges; the turns it gave are replaced by one per line of dialogue.
+        speaker_stats: dict[str, Any] = {}
+        if not spec.speakers_hint and not spec.transcript_key:
+            covered = hardsub_stats.get("hardsub_coverage", 0) >= hardsub_ops.CAPTIONED_MIN
+            cues = spec.hardsubs if covered else None
+            early = None
+            if early_task is not None and not cues:  # the lines are made of the words alone
+                early_task.cancel()
+            elif early_task is not None:
+                try:
+                    early = await early_task
+                except Exception as e:  # noqa: BLE001 - the readings are made the usual way
+                    log(f"      who says each line: the early readings failed ({str(e)[:200]})")
+                if early is not None and not (cues and early.cues == list(cues)):
+                    early = None  # not the subtitles the lines are made of (or not the dialogue)
+            diar, speaker_stats = await _attribute_speakers(
+                cx, diar, asr_words, cues, src_lang, src_lp.joiner, vocals16.audio_key, log, early
+            )
+    except BaseException:  # a job ending here leaves nothing running behind it
+        for t in (cues_task, early_task):
+            if t is not None and not t.done():
+                t.cancel()
+        raise
     speech: SpeechRegions = await cx.local(
         "audio.vad",
         vad_ops.speech_regions,
@@ -2124,7 +2162,8 @@ async def run_job(
     if rewrite_reverted:
         metrics["rewrite_reverted"] = len(rewrite_reverted)
     metrics.update({f"speakers_{k}": v for k, v in speaker_stats.items()
-                    if k not in ("names", "kinds", "auto_original", "unsure_spans")})  # fmt: skip
+                    if k not in ("names", "kinds", "auto_original", "unsure_spans",
+                                 "attribution")})  # fmt: skip
     if "auto_original" in speaker_stats:
         metrics["auto_original"] = speaker_stats["auto_original"]
     if auditions:  # how much the audition changed the voices (see _audition_voices)
@@ -2197,6 +2236,10 @@ async def run_job(
     log(f"      {summary}")
     # the voice references used (clip key, transcript): review, experiments, re-voicing
     (job_dir / "refs.json").write_text(refs.model_dump_json(indent=1), encoding="utf-8")
+    if speaker_stats.get("attribution"):
+        (job_dir / "speakers.json").write_text(
+            json.dumps(speaker_stats["attribution"], ensure_ascii=False), encoding="utf-8"
+        )
     if self_refs.rows:
         (job_dir / "self_refs.json").write_text(
             json.dumps({"rows": self_refs.rows}, ensure_ascii=False, indent=1), encoding="utf-8"
@@ -2558,36 +2601,29 @@ async def _nonverbal_events(
                   "nonverbal_dropped": len(found) - len(kept)}  # fmt: skip
 
 
-async def _attribute_speakers(
-    cx: Ctx,
-    diar: Diarization,
-    words: list[Word],
-    cues: list[HardsubCue] | None,
-    src_lang: str,
-    joiner: str,
-    vocals16_key: str,
-    log: Callable[[str], None],
-) -> tuple[Diarization, dict[str, Any]]:
-    """`text.speakers` on the lines of the dialogue, fused with the diarizer's voices
-    (dub.ops.speakers). Returns the diarization to segment with, and stats for the report."""
-    try:
-        cx.router.route("text.speakers", dict(cx.facts))
-    except RoutingError:
-        return diar, {}
-    voices: list[SpeakerVoice] = []
+async def _speaker_voices(
+    cx: Ctx, diar: Diarization, vocals16_key: str, log: Callable[[str], None]
+) -> list[SpeakerVoice]:
+    """Each diarizer voice's gender and age (hints for text.speakers)."""
     spans, span_speakers = _turn_spans(diar.turns)
-    if spans:
-        try:
-            prof: VoiceProfiles = await cx.call(
-                "audio.voice_profile",
-                VoiceProfileReq(audio_key=vocals16_key, spans=spans, speakers=span_speakers),
-            )
-            voices = prof.voices
-        except (RoutingError, ProviderError) as e:
-            log(f"      voice hints for the speakers skipped: {str(e)[:200]}")
-    lines = speaker_ops.lines(words, diar.turns, cues, joiner)
-    if len(lines) < 2:
-        return diar, {}
+    if not spans:
+        return []
+    try:
+        prof: VoiceProfiles = await cx.call(
+            "audio.voice_profile",
+            VoiceProfileReq(audio_key=vocals16_key, spans=spans, speakers=span_speakers),
+        )
+        return prof.voices
+    except (RoutingError, ProviderError) as e:
+        log(f"      voice hints for the speakers skipped: {str(e)[:200]}")
+        return []
+
+
+async def _speaker_readings(
+    cx: Ctx, lines: list[SpeakerLine], voices: list[SpeakerVoice], src_lang: str,
+    log: Callable[[str], None],
+) -> list[Attribution]:  # fmt: skip
+    """speakers.votes readings of the lines by text.speakers, at once (those that answered)."""
     cast_first = _cast_first(cx, len(lines))
     cast_window = (cx.cfg.dub.speakers.cast_window_lines or None) if cast_first else None
 
@@ -2604,7 +2640,129 @@ async def _attribute_speakers(
 
     n = max(1, cx.cfg.dub.speakers.votes)
     got = [a for a in await asyncio.gather(*(reading(k) for k in range(n))) if a is not None]
-    got = [a for a in got if len(a.speaker) == len(lines)]
+    return [a for a in got if len(a.speaker) == len(lines)]
+
+
+@dataclasses.dataclass
+class EarlyReadings:
+    """text.speakers on the lines of the subtitles alone (no words yet), see _early_readings."""
+
+    cues: list[HardsubCue]  # the subtitle cues the lines were made of
+    groups: list[int | None]  # each line's cue group (speaker_ops.lines_with_groups)
+    readings: list[Attribution]
+
+
+async def _early_readings(
+    cx: Ctx, diar: Diarization, cues_now: list[HardsubCue], cues_task: asyncio.Task | None,
+    src_lang: str, joiner: str, vocals16_key: str, log: Callable[[str], None],
+) -> EarlyReadings | None:  # fmt: skip
+    """M19: who says each line, read while the turns are still being transcribed. With
+    burned-in subtitles the lines of the dialogue are the subtitle cues: their text is the
+    subtitles' and their voice the diarizer's, so the readings need no transcript. Only the
+    times differ from the lines read after the transcription (the cue's instead of its words'),
+    and the lines no subtitle holds are missing: those take the character their voice carries
+    (dub.ops.speakers.carry_over). On the 38-minute drama the readings took 43 s after the
+    87 s of the turns' transcription."""
+    cues = cues_now or (await _await_shared(cues_task) if cues_task is not None else None)
+    cues = hardsub_ops.subtitle_cues(cues) if cues else []
+    if not cues:
+        return None
+    try:
+        cx.router.route("text.speakers", dict(cx.facts))
+    except RoutingError:
+        return None
+    voices = await _speaker_voices(cx, diar, vocals16_key, log)
+    lines, groups = speaker_ops.lines_with_groups([], diar.turns, cues, joiner)
+    if len(lines) < 2:
+        return None
+    got = await _speaker_readings(cx, lines, voices, src_lang, log)
+    return EarlyReadings(cues=cues, groups=groups, readings=got) if got else None
+
+
+async def _carried_readings(
+    cx: Ctx, early: EarlyReadings, groups: list[int | None], lines: list[SpeakerLine],
+    voices: list[SpeakerVoice], src_lang: str, log: Callable[[str], None],
+) -> tuple[Attribution, float, int]:  # fmt: skip
+    """The early readings given to the lines made with the words: voted on the lines of the
+    subtitles, then one reading of the lines no subtitle holds, each shown with the lines
+    around it and their speakers (text.speakers with `given`). On the 38-minute drama those
+    were 55 of 791 lines, mostly 嗯/好/耶: by their voice alone they went to a character the
+    readings made of the background sounds (A/B against reading every line: B-cubed 0.905).
+    Returns the attribution, the readings' agreement and how many lines were read after."""
+    at = {g: i for i, g in enumerate(early.groups) if g is not None}
+    cap = [i for i, g in enumerate(groups) if g is not None and g in at]
+    sub = [
+        Attribution(characters=a.characters, speaker=[a.speaker[at[groups[i]]] for i in cap],
+                    sure=[a.sure[at[groups[i]]] for i in cap])
+        for a in early.readings
+    ]  # fmt: skip
+    voted, agreement = speaker_ops.vote(sub)
+    given = [""] * len(lines)
+    sure = [False] * len(lines)
+    for k, i in enumerate(cap):
+        given[i], sure[i] = voted.speaker[k], voted.sure[k]
+    todo = [i for i, g in enumerate(given) if not g]
+    chars = list(voted.characters)
+    if todo:
+        try:
+            fill: Attribution = await cx.call(
+                "text.speakers",
+                SpeakersReq(lang=src_lang, lines=lines, voices=voices, given=given, known=chars),
+            )
+            have = {c.id for c in chars}
+            chars += [c for c in fill.characters if c.id not in have]
+            for i in todo:
+                given[i], sure[i] = fill.speaker[i], fill.sure[i]
+        except (RoutingError, ProviderError) as e:
+            log(f"      who says each line: the lines no subtitle holds go by their voice "
+                f"({str(e)[:160]})")  # fmt: skip
+            by_voice = speaker_ops.carry_over(
+                Attribution(characters=chars, speaker=[given[i] for i in cap],
+                            sure=[sure[i] for i in cap]),
+                [groups[i] for i in cap], groups, lines,
+            )  # fmt: skip
+            for i in todo:
+                given[i] = by_voice.speaker[i]
+    used = set(given)
+    return (
+        Attribution(characters=[c for c in chars if c.id in used] or chars, speaker=given,
+                    sure=sure),
+        agreement,
+        len(todo),
+    )  # fmt: skip
+
+
+async def _attribute_speakers(
+    cx: Ctx,
+    diar: Diarization,
+    words: list[Word],
+    cues: list[HardsubCue] | None,
+    src_lang: str,
+    joiner: str,
+    vocals16_key: str,
+    log: Callable[[str], None],
+    early: EarlyReadings | None = None,
+) -> tuple[Diarization, dict[str, Any]]:
+    """`text.speakers` on the lines of the dialogue, fused with the diarizer's voices
+    (dub.ops.speakers). Returns the diarization to segment with, and stats for the report.
+    `early`: readings made from the subtitles before the transcript was there (the same
+    `cues`), given to these lines instead of reading them again."""
+    try:
+        cx.router.route("text.speakers", dict(cx.facts))
+    except RoutingError:
+        return diar, {}
+    voices = await _speaker_voices(cx, diar, vocals16_key, log)
+    lines, groups = speaker_ops.lines_with_groups(words, diar.turns, cues, joiner)
+    if len(lines) < 2:
+        return diar, {}
+    filled = 0
+    if early is not None:
+        attr, agreement, filled = await _carried_readings(
+            cx, early, groups, lines, voices, src_lang, log
+        )
+        got = early.readings
+    else:
+        got = await _speaker_readings(cx, lines, voices, src_lang, log)
     if not got:
         # Not silent: on the drama the voices alone catch 4-24% of the speaker changes
         log(
@@ -2612,10 +2770,17 @@ async def _attribute_speakers(
             "voices alone, which merge similar voices (check them on the review page)"
         )
         return diar, {"failed": True}
-    attr, agreement = speaker_ops.vote(got)
+    if early is None:
+        attr, agreement = speaker_ops.vote(got)
     turns, stats = speaker_ops.fuse(lines, attr, voices)
     stats["readings"] = len(got)
     stats["agreement"] = round(agreement, 3)
+    if early is not None:
+        stats["early"] = True
+        stats["lines_read_after"] = filled
+    # each line and who says it (analysis, A/Bs of the readings): job_dir/speakers.json
+    stats["attribution"] = {"lines": [ln.model_dump() for ln in lines], "speaker": attr.speaker,
+                            "sure": attr.sure}  # fmt: skip
     if turns is None:
         n_bad, n = stats.get("gender_conflicts", 0), stats["lines"]
         log(f"      who says each line: not used ({stats.get('rejected')}: "
@@ -2625,6 +2790,9 @@ async def _attribute_speakers(
     log(f"      who says each line: {stats['characters']} people in {stats['lines']} lines, "
         f"{stats['moved']} lines moved off the voice clusters ({people}); "
         f"{len(got)} readings agree on {agreement:.0%} of the lines")  # fmt: skip
+    if early is not None:
+        log(f"      (read from the subtitles while the turns were transcribed; the {filled} "
+            f"lines no subtitle holds read afterwards)")  # fmt: skip
     speakers = sorted({t.speaker for t in turns}, key=lambda s: int(s[1:]))
     return Diarization(turns=turns, speakers=speakers), {**stats, "applied": True}
 

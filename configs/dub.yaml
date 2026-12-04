@@ -158,6 +158,12 @@ speakers:
   # (791 lines, fresh, 2026-12-04): the readings' window 85 -> 47 s, "finding who speaks
   # when" 190 -> 152 s; the 3 readings agree on 98% of the lines (97% on the 5 runs with 300)
   cast_window_lines: 100
+  # M19: with burned-in subtitles, the readings start from the subtitle cues while the turns
+  # are still being transcribed (LLM beside GPU); the lines take them afterwards. First version
+  # measured (docs/m19-speed.md): stage 3 146 -> 98 s, eval PASS, but on the drama 55 lines no
+  # subtitle holds went to the wrong speaker; the fix (those lines read afterwards) is not
+  # measured on a pod yet, so off.
+  early_from_subtitles: false
 
 translate:
   window_units: 12             # units per LLM call

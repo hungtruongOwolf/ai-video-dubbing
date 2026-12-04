@@ -12,7 +12,12 @@
    speed (detection reads them right too, but takes ~1 s a frame instead of ~50 ms).
    Consecutive events with the same text become one cue.
 
-Speed on a laptop CPU: ~10 s for a 5-minute video (full OCR of every frame took 964 s).
+Speed on a laptop CPU: ~10 s for a 5-minute video (full OCR of every frame took 964 s). M19:
+the 38-minute drama took 218 s one step after another (band 15 s, ffmpeg 68 s, thumbnails 12 s,
+5881 recognitions 120 s on one engine). Now the frames are read while ffmpeg writes them, and
+the recognitions run in WORKERS threads with an engine each: on a 16-thread laptop 4 engines of
+4 ONNX threads read a crop in 10 ms against 20 ms for one engine on every thread (more engines
+were slower: 8 x 2 20 ms, 16 x 1 47 ms), the same readings and scores (600 of 600).
 Needs the `ocr` dependency group (RapidOCR, ONNX Runtime; Apache-2.0, PaddleOCR models). Its
 default model reads Chinese and Latin letters, so it is used for Chinese sources.
 """
@@ -21,13 +26,17 @@ from __future__ import annotations
 
 import re
 import shutil
+import subprocess
 import tempfile
+import threading
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
 
 from dub.contracts.v1 import HardsubCue
-from dub.ops.media import probe, run_ffmpeg
+from dub.ops.media import FFmpegError, _bin, probe, run_ffmpeg
 
 FPS = 4.0
 SAMPLES = 12
@@ -43,6 +52,8 @@ CHANGE = 6.0  # grey-level difference of the band thumbnail that starts a new ev
 MIN_SCORE = 0.6
 EDGE = 60  # grey-level jump between neighbouring pixels that counts as a letter edge
 EDGE_COLS = 2  # edges a column needs to hold text
+WORKERS = 4  # recognition threads, an engine each (see the module doc)
+INTRA_THREADS = 4  # ONNX threads per engine
 _KEEP = re.compile(r"[\w　-〿＀-￯，。！？、；：“”‘’（）]")
 
 
@@ -54,10 +65,28 @@ def available() -> bool:
     return True
 
 
-def _engine():
+def _engine(intra_threads: int | None = None):
     from rapidocr_onnxruntime import RapidOCR
 
-    return RapidOCR()
+    return RapidOCR(intra_op_num_threads=intra_threads) if intra_threads else RapidOCR()
+
+
+class _Engines:
+    """`ocr` when one is given (tests), else an engine per thread of INTRA_THREADS threads."""
+
+    def __init__(self, ocr=None):
+        self.ocr = ocr
+        self.local = threading.local()
+
+    def __call__(self, *args, **kwargs):
+        if self.ocr is not None:
+            return self.ocr(*args, **kwargs)
+        if not hasattr(self.local, "e"):
+            self.local.e = _engine(INTRA_THREADS)
+        return self.local.e(*args, **kwargs)
+
+    def workers(self) -> int:
+        return 1 if self.ocr is not None else WORKERS
 
 
 def _video_size(video: Path) -> tuple[int, int, float] | None:
@@ -94,22 +123,24 @@ def find_band_and_static(
     if not size or size[2] <= 0:
         return None, set()
     width, height, dur = size
-    ocr = ocr or _engine()
+    engines = _Engines(ocr)
     top0 = int(height * BAND_TOP)
-    found: list[list[tuple[tuple[float, float, float, float], str]]] = []
-    with tempfile.TemporaryDirectory() as tmp:
-        for i in range(SAMPLES):
-            t = dur * (i + 0.5) / SAMPLES
-            img = Path(tmp) / f"s{i}.png"
-            run_ffmpeg(["-ss", f"{t:.2f}", "-i", str(video), "-frames:v", "1",
-                        "-vf", f"crop={width}:{height - top0}:0:{top0}", str(img)])  # fmt: skip
-            res, _ = ocr(str(img))
-            frame = []
-            for box, text, score in res or []:
-                if float(score) >= 0.8 and len(_clean(text)) >= 2:
-                    xs, ys = [p[0] for p in box], [p[1] for p in box]
-                    frame.append(((min(xs), min(ys) + top0, max(xs), max(ys) + top0), _clean(text)))
-            found.append(frame)
+
+    def sample(i: int, tmp: str) -> list[tuple[tuple[float, float, float, float], str]]:
+        t = dur * (i + 0.5) / SAMPLES
+        img = Path(tmp) / f"s{i}.png"
+        run_ffmpeg(["-ss", f"{t:.2f}", "-i", str(video), "-frames:v", "1",
+                    "-vf", f"crop={width}:{height - top0}:0:{top0}", str(img)])  # fmt: skip
+        res, _ = engines(str(img))
+        frame = []
+        for box, text, score in res or []:
+            if float(score) >= 0.8 and len(_clean(text)) >= 2:
+                xs, ys = [p[0] for p in box], [p[1] for p in box]
+                frame.append(((min(xs), min(ys) + top0, max(xs), max(ys) + top0), _clean(text)))
+        return frame
+
+    with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(engines.workers()) as pool:
+        found = list(pool.map(lambda i: sample(i, tmp), range(SAMPLES)))
     static = static_texts([[t for _, t in frame] for frame in found])
     frames = [[b for b, t in frame if not _is_static(t, static)] for frame in found]
     boxes = [b for frame in frames for b in frame]
@@ -166,32 +197,76 @@ def text_crop(img):
     )
 
 
-def read_cues(video: Path, band: tuple[int, int, int, int], ocr=None) -> list[HardsubCue]:
+def _thumb(path: Path) -> np.ndarray:
     from PIL import Image
 
-    ocr = ocr or _engine()
+    with Image.open(path) as img:
+        return np.asarray(img.convert("L").resize((200, 20)), dtype=np.float32)
+
+
+def _picks(a: int, b: int) -> list[int]:
+    """The frames of an event [a, b) that are read: a quarter, the middle, three quarters."""
+    return sorted({a + (b - a) // 4, (a + b - 1) // 2, b - 1 - (b - a) // 4})
+
+
+def read_cues(video: Path, band: tuple[int, int, int, int], ocr=None) -> list[HardsubCue]:
+    """The cues of the band, at FPS frames a second. ffmpeg writes the frames; each is cut into
+    events as soon as it is written (frame k is whole once k + 1 exists), and an event's frames
+    are read in the pool while ffmpeg goes on."""
+    from PIL import Image
+
+    engines = _Engines(ocr)
     x, y, w, h = band
     tmp = Path(tempfile.mkdtemp(prefix="dub-hardsubs-"))
+
+    def frame(k: int) -> Path:
+        return tmp / f"f{k + 1:06d}.jpg"
+
+    def recognise(k: int) -> tuple[str, float] | None:
+        with Image.open(frame(k)) as img:
+            res, _ = engines(text_crop(img), use_det=False, use_cls=False, use_rec=True)
+        return (_clean(res[0][0]), float(res[0][1])) if res else None
+
+    cmd = [_bin("ffmpeg"), "-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i",
+           str(video), "-vf", f"fps={FPS},crop={w}:{h}:{x}:{y}", "-q:v", "3",
+           str(tmp / "f%06d.jpg")]  # fmt: skip
+    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    readings: dict[int, Future] = {}
+    events: list[tuple[int, int]] = []
     try:
-        run_ffmpeg(["-i", str(video), "-vf", f"fps={FPS},crop={w}:{h}:{x}:{y}", "-q:v", "3",
-                    str(tmp / "f%06d.jpg")])  # fmt: skip
-        files = sorted(tmp.glob("f*.jpg"))
-        thumbs = [np.asarray(Image.open(f).convert("L").resize((200, 20)), dtype=np.float32)
-                  for f in files]  # fmt: skip
-        events, start = [], 0
-        for i in range(1, len(files) + 1):
-            if i == len(files) or np.abs(thumbs[i] - thumbs[i - 1]).mean() > CHANGE:
-                events.append((start, i))
-                start = i
+        with ThreadPoolExecutor(engines.workers()) as pool:
+
+            def close(a: int, b: int) -> None:
+                events.append((a, b))
+                for k in _picks(a, b):
+                    if k not in readings:
+                        readings[k] = pool.submit(recognise, k)
+
+            n, start, prev = 0, 0, None
+            while True:
+                done = proc.poll() is not None
+                while frame(n + 1).exists() or (done and frame(n).exists()):
+                    thumb = _thumb(frame(n))
+                    if prev is not None and np.abs(thumb - prev).mean() > CHANGE:
+                        close(start, n)
+                        start = n
+                    prev, n = thumb, n + 1
+                if done:
+                    break
+                time.sleep(0.05)
+            err = proc.stderr.read().decode("utf-8", "replace") if proc.stderr else ""
+            if proc.returncode != 0:
+                raise FFmpegError(f"ffmpeg failed (exit {proc.returncode}): {err.strip()[-2000:]}")
+            if n:
+                close(start, n)
+            got = {k: f.result() for k, f in readings.items()}
         cues: list[HardsubCue] = []
         for a, b in events:
-            picks = sorted({a + (b - a) // 4, (a + b - 1) // 2, b - 1 - (b - a) // 4})
             best = ("", 0.0)
-            for k in picks:
-                with Image.open(files[k]) as img:
-                    res, _ = ocr(text_crop(img), use_det=False, use_cls=False, use_rec=True)
-                if res and float(res[0][1]) > best[1]:
-                    best = (_clean(res[0][0]), float(res[0][1]))
+            for k in _picks(a, b):
+                r = got[k]
+                if r and r[1] > best[1]:
+                    best = r
             text, score = best
             # a lone Latin letter is a speck of the picture read as text
             if (
@@ -215,6 +290,9 @@ def read_cues(video: Path, band: tuple[int, int, int, int], ocr=None) -> list[Ha
                 cues.append(HardsubCue(start_ms=s_ms, end_ms=e_ms, text=text, conf=round(score, 3)))
         return cues
     finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
         shutil.rmtree(tmp, ignore_errors=True)
 
 
@@ -223,12 +301,11 @@ def burned_subtitles(video: Path, log=print) -> list[HardsubCue]:
     if not available():
         log("[laptop] burned-in subtitles not read: install the `ocr` dependency group")
         return []
-    ocr = _engine()
-    band, static = find_band_and_static(video, ocr)
+    band, static = find_band_and_static(video)
     if static:
         log(f"[laptop] text that stays on screen, not subtitles: {sorted(static)}")
     if band is None:
         return []
-    cues = without_static(read_cues(video, band, ocr), static)
+    cues = without_static(read_cues(video, band), static)
     log(f"[laptop] burned-in subtitles: {len(cues)} cues read in the band {band}")
     return cues

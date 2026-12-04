@@ -361,7 +361,8 @@ def _voice_label(speaker: str) -> str:
 def _speaker_row(req: SpeakersReq, i: int) -> str:
     ln = req.lines[i]
     mark = "" if ln.captioned else "~ "
-    return f"{i} [{_clock(ln.start_ms)}] {_voice_label(ln.voice)}: {mark}{ln.text}"
+    said = f" = {req.given[i]}" if req.given and req.given[i] else ""
+    return f"{i} [{_clock(ln.start_ms)}] {_voice_label(ln.voice)}{said}: {mark}{ln.text}"
 
 
 def _voices_part(req: SpeakersReq) -> str:
@@ -386,6 +387,11 @@ def speakers_prompt(
         _voices_part(req),
         "Known characters (keep these ids):" + nl + nl.join(chars or ["- none yet"]),
     ]
+    if req.given:
+        parts.append(
+            "A line shown with '= <id>' is already attributed to that character (read from "
+            "the subtitles); keep it. What matters are the lines without one."
+        )
     if lo < a:
         parts.append("Context before:" + nl + nl.join(row(i) for i in range(lo, a)))
     parts.append("[DECIDE]" + nl + nl.join(row(i) for i in range(a, b)) + nl + "[/DECIDE]")
@@ -688,6 +694,8 @@ class ClaudeCLI:
         the previous ones named, so a person keeps one id over the whole video. With
         `parallel_windows_speakers` the cast of the whole script is read first and the windows
         all start from it at the same time (`speakers_at_once`)."""
+        if req.given:
+            return self.speakers_fill(system, req, ctx)
         n = len(req.lines)
         p = ctx.params
         who: list[str | None] = [None] * n
@@ -708,6 +716,46 @@ class ClaudeCLI:
             known = [Character(id=first, who="unnamed")]
         filled = [w or first for w in who]
         return Attribution(characters=known, speaker=filled, sure=sure)
+
+    def speakers_fill(self, system: str, req: SpeakersReq, ctx: RunCtx) -> Attribution:
+        """Only the lines `req.given` leaves undecided (M19: the speech no subtitle holds, the
+        rest read from the subtitles before the transcript). Undecided lines close together
+        share a window; each window shows `context_lines` around them with their speakers;
+        all windows at once, from `req.known`. A line already given keeps its speaker."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        n = len(req.lines)
+        ctx_n = int(ctx.params.get("context_lines", 15))
+        todo = [i for i, g in enumerate(req.given) if not g]
+        runs: list[list[int]] = []
+        for i in todo:
+            if runs and i - runs[-1][-1] <= 2 * ctx_n:
+                runs[-1].append(i)
+            else:
+                runs.append([i])
+        wins = [(max(0, r[0] - ctx_n), r[0], r[-1] + 1, min(n, r[-1] + 1 + ctx_n)) for r in runs]
+        known = list(req.known)
+
+        def one(w: tuple[int, int, int, int]) -> LLMSpeakers:
+            lo, a, b, hi = w
+            return self.invoke(system, speakers_prompt(req, known, lo, a, b, hi), LLMSpeakers, ctx)
+
+        who: list[str | None] = [g or None for g in req.given]
+        sure = [bool(g) for g in req.given]
+        if wins:
+            workers = max(1, min(self.manifest.limits.max_concurrency, len(wins)))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                outs = list(pool.map(one, wins))
+            for (_lo, a, b, _hi), out in zip(wins, name_new_characters(outs, known), strict=True):
+                w_who: list[str | None] = [None] * n
+                w_sure = [False] * n
+                known = merge_speakers(out, req, known, a, b, w_who, w_sure)
+                for i in range(a, b):
+                    if not req.given[i] and w_who[i]:
+                        who[i], sure[i] = w_who[i], w_sure[i]
+        first = next((x for x in who if x), known[0].id if known else "P1")
+        return Attribution(characters=known or [Character(id=first, who="unnamed")],
+                           speaker=[x or first for x in who], sure=sure)  # fmt: skip
 
     def speakers_at_once(
         self, system: str, req: SpeakersReq, wins: list[tuple[int, int, int, int]], ctx: RunCtx,

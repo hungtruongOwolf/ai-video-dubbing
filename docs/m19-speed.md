@@ -779,3 +779,21 @@ like `ws`, so only the first boot downloads the weights; the envs stay on the po
 (the package cache's many small files were what made boots from the volume slow). The volume
 was seeded from that pod (plain HTTP). FlashInfer, suspected first (measured on sm_120 only),
 was not the cause: the worker never got as far as loading OmniVoice.
+
+## Who speaks when, faster: kept and parked (2026-12-04, evening)
+
+- **The laptop's OCR of burned-in subtitles in threads** (kept, on by default): the frames are
+  read while ffmpeg still decodes, four recognisers at once. The drama: 218 -> ~160 s, the
+  same 736 cues byte for byte. The decode is the floor now; skipping blank crops would lose
+  three real captions, hardware decode was 3x slower, chunked decode gained nothing.
+- **Readings from the subtitles during the turn transcription** (`speakers.early_from_subtitles`,
+  off): the subtitle cues are lines before the ASR has finished, so the text.speakers readings
+  run beside the GPU and the final lines take them by cue. Fresh, first version: stage 3
+  146.3 -> 97.5 s, the whole run 437.5 -> 403.3 s, eval PASS, the labelled short drama's
+  speakers identical (B-cubed 0.988, changes 1.000). But on the 38-minute drama the 55 lines no
+  subtitle holds (interjections) were given by voice and went to a "background noise"
+  character: B-cubed against the normal readings 0.905, where two normal readings agree to
+  ~0.975. The fix (c4579c5): the readings vote on the captioned lines only, and the others are
+  read afterwards in one text.speakers call that sees their neighbours' speakers and the known
+  cast (`SpeakersReq.given`/`known`). Unit-tested; its pod measurement was stopped twice (the
+  laptop ran short of memory, then the model downloads above), so the option stays off.

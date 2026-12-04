@@ -388,6 +388,9 @@ class SpeakersCfg(Cfg):
     # M19: the lines of each window read at once (0: the engine's own window_lines); smaller
     # windows answer sooner. Only scripts read cast first (longer than one engine window).
     cast_window_lines: int = 0
+    # M19: with burned-in subtitles, the readings start from the subtitle cues while the turns
+    # are being transcribed (pipeline._early_readings)
+    early_from_subtitles: bool = False
 
 
 class DubConfig(Cfg):
