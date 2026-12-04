@@ -9,6 +9,16 @@ mkdir -p "$ROOT"/bin "$ROOT"/logs "$ROOT"/envs
 if [ -n "${DUB_VOLUME_WS:-}" ] && [ ! -e "$ROOT/ws" ]; then
   mkdir -p "$DUB_VOLUME_WS" && ln -s "$DUB_VOLUME_WS" "$ROOT/ws"
 fi
+# The model weights (~11 GB, big files: the volume reads them fast) stay on the volume too, so
+# only the first boot downloads them. On the pod's own disk every boot downloaded them again,
+# six workers at once; on an RTX 4090 in EU-RO-1 (2026-12-04) Hugging Face's transfers crawled
+# ("connection struggling", a file still for minutes) and the TTS worker never finished loading.
+if [ -n "${DUB_VOLUME_WS:-}" ]; then
+  for d in hf models; do
+    V="$(dirname "$DUB_VOLUME_WS")/$d"
+    [ -e "$ROOT/$d" ] || { mkdir -p "$V" && ln -s "$V" "$ROOT/$d"; }
+  done
+fi
 # (the re-executed copy below is already logged by the first one)
 [ -n "${DUB_BOOTSTRAP_FROM_REPO:-}" ] || exec > >(tee -a "$ROOT/logs/bootstrap.log") 2>&1
 echo "== bootstrap $(date -u +%FT%TZ) pod=${RUNPOD_POD_ID:-local} ref=${DUB_REF:-main}"
