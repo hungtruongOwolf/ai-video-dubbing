@@ -690,6 +690,70 @@ Where the time goes now (speed-b): separation + transcription 59 s, turn-by-turn
 transcription + subtitles + speakers 152 s, script reading 25 s, translation + voicing 201 s
 (GPU-bound), mix 33 s. Of the 1670 TTS takes (the job's trace): 864 build the self-references
 (each actor's voice saying Vietnamese, ~55 clips with their emotions, each candidate
-back-checked), 784 voice the 498 lines (1.6 per line), 22 calibrate. The self-references are
-the voicing phase's largest GPU work: the next lever (rounds of 4 cut 12% of the TTS but
-lowered likeness 0.843 -> 0.832 and doubled QA failures, M19; a series reuses them).
+back-checked), 784 voice the 498 lines (1.6 per line), 22 calibrate. (These counts are takes,
+not GPU time: the next section measured the self-references as a lever, and it is a small one.)
+
+## Fewer self-reference candidates, measured (2026-12-04): not kept
+
+The rule tried: vi lists each sentence group best first (by how often a sentence was kept on 6
+jobs), each group voices its first 6 sentences, and its last 2 only when fewer than 2 of the 6
+pass (`voice.self_ref_first`, branch `selfref-six`, 9168a2e).
+
+Replayed first on the 4 jobs whose every candidate was checked (m19-A, M18c, the two zh eval
+cases; sentence order learnt on the other jobs, `scratchpad sim_selfref.py`):
+
+| Rule | Candidates saved | Kept references' likeness, by lines |
+|---|---:|---:|
+| rounds of 4 in the langpack's order (rejected in M19) | 25-42% | -0.014 / -0.020 / -0.038 / -0.031 |
+| rounds of 4, best first | 27-46% | -0.009 / -0.009 / -0.009 / -0.011 |
+| **first 6, the rest when fewer than 2 pass** | 16-24% | -0.004 / -0.002 / -0.000 / 0.000, no group left without a pick |
+| first 6 only | 25% | similar, but 6 groups lost their pick (one a lead's neutral reference) |
+
+On the pod (RTX PRO 4500), the drama with the same translations, A = every sentence, B = the
+first 6 (B's candidates are A's takes, so only the picks differ):
+
+| | A | B |
+|---|---:|---:|
+| candidates voiced | 872 | 720 (-17%) |
+| sentence groups with the same pick / another / none | | 87 / 15 / 0 |
+| lines voiced again (another reference) | | 78 of 484 |
+| likeness p50 (all lines) | 0.844 | 0.841 |
+| QA failed / cut off / overflow | 3 / 3 / 3 | 4 / 5 / 4 |
+| emotion cos / label match | 0.149 / 0.254 | 0.136 / 0.246 |
+
+Fresh runs of both on the same pod: 471.2 s (A) and 447.5 s (B), but 19 s of that is in the
+steps before (separation 72 -> 59 s, speakers 152 -> 146 s), which the change does not touch.
+The self-references were ready 108 s (A) and 99 s (B) after the script reading started,
+while the LLM translated (88 and 108 s): off the critical path in both. Translation + voicing
+took 186.6 s and 183.5 s. The saving is ~9 s of GPU per 38-minute drama (~2%).
+
+Why so little: the candidates left out are those ranked last, which the ranked walk (M19)
+never back-checked or language-checked; what they cost was a TTS take in a batch of up to 16
+and an embedding. "864 takes" counted takes, not GPU time. Not kept: ~2% against a small but
+measured loss on the 78 lines voiced again. The listening kit was built (nghe-giong-mau, 14
+lines) and not needed for the decision.
+
+The eval at 9168a2e failed with every sentence too (`--param dub.voice.self_ref_first=0`):
+en-address CER p95 0.045 -> 0.128, zh-short-drama 0 -> 3 QA failures and a cut-off. The new
+sentence order changed every candidate's call key, so each case's references and lines were
+voiced again: a new sample of the TTS (zh-short-drama's QA failures over the last 12 eval runs:
+0-6; the baseline's 0 is the lowest).
+
+## A Vietnamese tone on either vowel is one word (kept)
+
+Found in this work: the back-check ASR writes "khoẻ", "khoá", "hoà", "thuỷ" (the tone on the
+second vowel), the langpack's sentences and some translations "khỏe", "khóa", "hòa", "thủy"
+(on the first; both spellings are in use), and the CER counted two errors per such word. "Em
+cứ nghỉ ngơi cho khỏe, ..." (the sentence kept most often) scored 0.105 against the
+self-reference limit 0.1; "Chị để chìa khóa ... khóa cửa" failed on CER in 67 of 212
+candidacies. `dub.ops.align._cer` now puts the tone of a word-final oa / oe / uy (not after q)
+on the second vowel on both sides. On the dubbed lines of the last 12 jobs, 2 of 2909 lines
+score lower and no QA verdict changes. Eval (40452fb, the fix alone, so the cached takes
+stand): PASS; only the two zh dramas changed (references whose candidates now pass):
+zh-drama CER p95 0.083 -> 0.000, cut-offs 2 -> 1, likeness 0.726 -> 0.741; zh-short-drama
+overflow 5 -> 3, likeness 0.777 -> 0.798.
+
+Where the 471 s go (fresh A): separation + transcription 72 s, turn-by-turn transcription +
+subtitles + speakers 152 s, script reading 27 s, translation 88 s (LLM), voicing 98 s, mix
+30 s. The self-references overlap the translation; the stages left on the critical path are
+the speakers step, the LLM translation, and the voicing after it.
