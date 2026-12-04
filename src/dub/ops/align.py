@@ -114,9 +114,27 @@ def _levenshtein(a: list[str], b: list[str]) -> int:
     return prev[-1]
 
 
+# Vietnamese writes the tone of a word ending in "oa", "oe" or "uy" on either vowel: "khỏe" and
+# "khoẻ", "hòa" and "hoà", "thủy" and "thuỷ" are one word in two spellings (old and new). The
+# CER counted two errors for it (M19: "Em cứ nghỉ ngơi cho khỏe." heard as "khoẻ" scored 0.105
+# and failed a self-reference at 0.1); both sides now put the tone on the second vowel.
+_TONE = "̣̀́̃̉"  # grave, acute, tilde, hook, dot below (NFD)
+_TONE_ON_FIRST = re.compile(
+    rf"(?<![qQ])(?:([oO])([{_TONE}])([aAeE])|([uU])([{_TONE}])([yY]))(?![\ẁ-ͯ])"
+)
+
+
+def _tone_on_second(text: str) -> str:
+    d = unicodedata.normalize("NFD", text)
+    d = _TONE_ON_FIRST.sub(
+        lambda m: "".join(m.group(1, 3, 2) if m.group(1) else m.group(4, 6, 5)), d
+    )
+    return unicodedata.normalize("NFC", d)
+
+
 def _cer(ref: str, hyp: str) -> float:
-    r = [c for _, c in _norm_chars(ref, strip_marks=False)]
-    h = [c for _, c in _norm_chars(hyp, strip_marks=False)]
+    r = [c for _, c in _norm_chars(_tone_on_second(ref), strip_marks=False)]
+    h = [c for _, c in _norm_chars(_tone_on_second(hyp), strip_marks=False)]
     if not r:
         return 0.0 if not h else 1.0
     return _levenshtein(r, h) / len(r)

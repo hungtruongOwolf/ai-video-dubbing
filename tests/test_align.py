@@ -22,3 +22,15 @@ def test_cer_compares_numbers_spelled_out_in_the_language():
     # never worse than the plain rate, and unchanged without a language
     assert cer("năm 2022", "năm 2022", "vi") == 0.0
     assert cer(ref, heard, None) == cer(ref, heard)
+
+
+def test_cer_takes_both_places_of_a_vietnamese_tone_as_one_word():
+    from dub.ops.align import cer
+
+    # M19: "khỏe"/"khoẻ", "hòa"/"hoà", "thủy"/"thuỷ" are one word in old and new spelling
+    assert cer("Em cứ nghỉ ngơi cho khỏe.", "em cứ nghỉ ngơi cho khoẻ") == 0.0
+    assert cer("Chị để chìa khóa, nhớ khóa cửa.", "chị để chìa khoá nhớ khoá cửa") == 0.0
+    assert cer("Hòa bình, thủy thủ", "hoà bình thuỷ thủ") == 0.0
+    # another tone, or another vowel, is still an error; "qu" and closed syllables untouched
+    assert cer("khỏe", "khoé") > 0 and cer("khỏe", "khoe") > 0
+    assert cer("quý của hoàng", "quý của hoàng") == 0.0 and cer("của", "cuả") > 0
