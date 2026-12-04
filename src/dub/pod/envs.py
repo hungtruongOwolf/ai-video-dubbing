@@ -269,6 +269,9 @@ class EnvManager:
         # binary it did not install, and no model needs one (2026-12-03: G-OmniVoice failed on
         # that kernel's publisher check; its own repository holds no code at all).
         env["DISABLE_KERNEL_MAPPING"] = "1"
+        # no progress bars in the worker logs (MBs of them; and a log write that failed on the
+        # full volume ended a separation, see dub.worker.server.SafeStream)
+        env["TQDM_DISABLE"] = "1"
         cmd = [
             str(venv / "bin" / "python"),
             "-m",

@@ -1073,3 +1073,26 @@ def test_the_software_can_live_on_the_pods_own_disk_and_the_workspace_on_the_vol
     cmd = exp.start_command("experiments/x.py", [], "/root/dub/logs/x.log", "/root/dub")
     assert cmd.startswith("cd /root/dub/repo && DUB_EXP_DATA=/root/dub/experiments")
     assert "/root/dub/repo" in exp.put_command("results/x.json", "/root/dub")
+
+
+def test_a_worker_log_write_that_fails_does_not_fail_the_call():
+    """M19: a full disk under the worker's log loses the log line, not the call."""
+    from dub.worker.server import SafeStream
+
+    class Full:
+        encoding = "utf-8"
+
+        def write(self, s):
+            raise OSError(122, "Disk quota exceeded")
+
+        def flush(self):
+            raise OSError(122, "Disk quota exceeded")
+
+        def fileno(self):
+            return 2
+
+    s = SafeStream(Full())
+    assert s.write("  0%|          | 0/207") == len("  0%|          | 0/207")
+    s.flush()
+    print("traceback text", file=s, flush=True)
+    assert s.fileno() == 2 and s.encoding == "utf-8" and s.writable()

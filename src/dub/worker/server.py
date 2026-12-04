@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import io
 import json
 import math
 import sys
@@ -412,6 +413,42 @@ def make_handler(state: WorkerState):
     return Handler
 
 
+class SafeStream(io.TextIOBase):
+    """A worker's stdout/stderr (its log file) that never raises: a full disk loses log lines,
+    not the call. M19 (2026-12-03): with the logs on the nearly full volume, the separation
+    worker's first progress-bar write raised "Disk quota exceeded" inside the call, its error
+    report failed the same way, and every try of the 38-minute drama's separation ended
+    "closed without a response", with the process alive (so never restarted) and no log."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+
+    def write(self, s: str) -> int:
+        try:
+            return self._inner.write(s)
+        except (OSError, ValueError):
+            return len(s)
+
+    def flush(self) -> None:
+        try:
+            self._inner.flush()
+        except (OSError, ValueError):
+            pass
+
+    def fileno(self) -> int:
+        return self._inner.fileno()
+
+    def isatty(self) -> bool:
+        return False
+
+    def writable(self) -> bool:
+        return True
+
+    @property
+    def encoding(self) -> str:  # type: ignore[override]
+        return getattr(self._inner, "encoding", None) or "utf-8"
+
+
 class _Server(ThreadingHTTPServer):
     # M19: socketserver's listen backlog is 5, and a voicing pass sends dozens of calls at
     # once (back-checks, language checks). At the start of the drama's voicing (2026-12-03) a
@@ -436,6 +473,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--config-dir", type=Path, default=None)
     ap.add_argument("--preload", action="store_true", help="load every model before serving")
     a = ap.parse_args(argv)
+    sys.stdout, sys.stderr = SafeStream(sys.stdout), SafeStream(sys.stderr)
 
     cfg = load_config(a.config_dir)
     _eager_imports()  # before the server and preload threads start (see _LOAD_LOCK)
