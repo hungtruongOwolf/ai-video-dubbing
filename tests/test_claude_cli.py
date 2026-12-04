@@ -441,6 +441,36 @@ def test_speakers_parallel_windows_start_from_the_cast(cfg, ctx, monkeypatch, by
     assert [c.id for c in res.characters] == ["P1", "P2"] and all(res.sure)
 
 
+def test_cast_window_splits_a_long_script_into_smaller_windows(cfg, ctx, monkeypatch):
+    """A request read cast first with cast_window 2 (dub.yaml speakers.cast_window_lines):
+    windows of 2 lines all at once, not the engine's 3; without cast_first the field is
+    ignored (the windows one after the other, as before)."""
+    req = _speakers_req(6).model_copy(update={"cast_first": "hash", "cast_window": 2})
+    cast = {"characters": [_char("P1", "the employer", "female")]}
+    seen = []
+    lock = threading.Lock()
+
+    def runner(cmd, stdin, env, timeout):
+        with lock:
+            seen.append(stdin)
+        if "[SCRIPT]" in stdin:
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(ok(cast)), "")
+        a = _window_of(stdin)
+        n = len(re.search(r"\[DECIDE\]\n(.*?)\[/DECIDE\]", stdin, re.S).group(1).splitlines())
+        out = {"characters": [], "lines": [{"line": i, "speaker": "P1", "sure": True}
+                                           for i in range(a, a + n)]}  # fmt: skip
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(ok(out)), "")
+
+    monkeypatch.setattr(ClaudeCLI, "runner", staticmethod(runner))
+    res = ClaudeCLI(cfg.providers["claude_cli"]).run("text.speakers", req, _speakers_ctx(ctx))
+    assert sorted(_window_of(s) for s in seen if "[DECIDE]" in s) == [0, 2, 4]
+    assert res.speaker == ["P1"] * 6
+    seen.clear()
+    plain = req.model_copy(update={"cast_first": None})
+    ClaudeCLI(cfg.providers["claude_cli"]).run("text.speakers", plain, _speakers_ctx(ctx))
+    assert [_window_of(s) for s in seen] == [0, 3] and not any("[SCRIPT]" in s for s in seen)
+
+
 def test_parallel_windows_merge_new_characters_by_name(cfg, ctx, monkeypatch):
     """Two windows name the same new person ("the doctor" / "The Doctor.") with ids of their
     own: one id. A different new person under the clashing id P3 keeps an id of its own."""

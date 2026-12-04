@@ -148,6 +148,8 @@ speakers:
   # attribution against the one-after-the-other one B-cubed 0.975, what one reading moves
   # from the next (0.975 one after the other, 0.971 at once). Short videos keep their keys.
   parallel_windows: true
+  # M19 trial: those windows of 100 lines (300: the engine's own), every one at once
+  cast_window_lines: 100
 
 translate:
   window_units: 12             # units per LLM call

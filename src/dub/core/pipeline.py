@@ -1248,34 +1248,29 @@ async def run_job(
                 found[uid] = f"{found[uid]}; {why}" if uid in found else why
         return found
 
-    addr = address_issues()
-    for _round in range(2 if profile.llm_rewrite else 0):
-        if not addr:
-            break
-        log(f"      forms of address: {len(addr)} lines to fix, translating their windows again")
-        todo = {k: w for k, w in groups.items() if any(u.id in addr for u in w)}
-        await asyncio.gather(*(translate_window(k, w, addr) for k, w in sorted(todo.items())))
-        addr = address_issues()
-    untranslated = {u.id for u in units if u.id not in translations}
-    ue.original.update(lost)
-    for u in units:  # never crash on a window the LLM answered partially: flag it instead
-        if u.id in untranslated:
-            translations[u.id] = Translation(unit_id=u.id, short=u.text, target=u.text, long=u.text)
+    checking = profile.llm_rewrite and tcfg.check_short and not spec.subs_only
+    checked: dict[str, Translation] = {}  # line -> the translation its short was checked on
 
-    async def check_shorts() -> tuple[dict[str, dict[str, Any]], int]:
+    async def check_shorts(ids: set[str]) -> tuple[dict[str, dict[str, Any]], set[str]]:
         """M14: every short wording checked against its full translation by the LLM. The
         drama's shorts had dropped who said it ("Anh ta bảo chỉ nói một câu thôi" -> "Anh ta
         chỉ nói một câu"), "still" ("còn chưa" -> "chưa") and made a sum misheard ("một năm
         mười hai lạng" -> "năm mười hai lạng", heard as 52). A short that loses meaning takes
         the LLM's corrected one (shorter than the target, forms of address kept), else the
-        target: the timing then speeds it up, rewrites it or lets it run into the pauses."""
+        target: the timing then speeds it up, rewrites it or lets it run into the pauses.
+
+        Of the lines `ids`; returns the problems found and the lines checked. A line translated
+        again while its check ran keeps the new translation (and is checked again later)."""
         unit = tgt_lp.speech_unit
         todo = [
             u for u in voiced
-            if u.id in translations and u.id not in untranslated and u.id not in ue.text
+            if u.id in ids and u.id in translations and u.id not in lost and u.id not in ue.text
             and u.id not in ue.original and translations[u.id].short.strip()
             and translations[u.id].short.strip() != translations[u.id].target.strip()
         ]  # fmt: skip
+        if not todo:
+            return {}, set()
+        sent = {u.id: translations[u.id] for u in todo}
         items = [
             ShortItem(
                 unit_id=u.id, speaker=u.speaker, start_ms=u.start_ms, source_text=u.text,
@@ -1297,8 +1292,8 @@ async def run_job(
             ))  # fmt: skip
         except (RoutingError, ProviderError) as e:
             log(f"      short wordings not checked: {e}")
-            return {}, 0
-        by_id = {u.id: u for u in todo}
+            return {}, set()
+        by_id = {u.id: u for u in todo if translations.get(u.id) is sent[u.id]}
 
         def breaks_address(uid: str, text: str) -> bool:
             tr = translations[uid]
@@ -1309,12 +1304,47 @@ async def run_job(
         found = _apply_short_verdicts(
             translations, verdicts, lambda s: count_units(s, unit), breaks_address
         )
-        return found, len(items)
+        for uid in by_id:
+            checked[uid] = translations[uid]
+        return found, set(by_id)
+
+    # M19: the short wordings are checked while the forms of address are being fixed (~20 s of
+    # the drama's critical path): every line but those of the windows translated again, then,
+    # once those are final, the lines whose translation changed since (or was never checked).
+    addr = address_issues()
+    early: asyncio.Task | None = None
+    if checking:
+        held = {u.id for w in groups.values() if any(x.id in addr for x in w) for u in w}
+        early = asyncio.create_task(check_shorts({u.id for u in voiced} - held))
+    try:
+        for _round in range(2 if profile.llm_rewrite else 0):
+            if not addr:
+                break
+            log(f"      forms of address: {len(addr)} lines to fix, translating their windows "
+                "again")  # fmt: skip
+            todo = {k: w for k, w in groups.items() if any(u.id in addr for u in w)}
+            await asyncio.gather(*(translate_window(k, w, addr) for k, w in sorted(todo.items())))
+            addr = address_issues()
+    except BaseException:
+        if early is not None:
+            early.cancel()
+        raise
+    untranslated = {u.id for u in units if u.id not in translations}
+    ue.original.update(lost)
+    for u in units:  # never crash on a window the LLM answered partially: flag it instead
+        if u.id in untranslated:
+            translations[u.id] = Translation(unit_id=u.id, short=u.text, target=u.text, long=u.text)
 
     short_checks: dict[str, dict[str, Any]] = {}
     n_short_checked = 0
-    if profile.llm_rewrite and tcfg.check_short and not spec.subs_only:
-        short_checks, n_short_checked = await check_shorts()
+    if checking:
+        found_early, ids_early = await early if early is not None else ({}, set())
+        late = {u.id for u in voiced if u.id not in untranslated
+                and checked.get(u.id) is not translations.get(u.id)}  # fmt: skip
+        found_late, ids_late = await check_shorts(late)
+        short_checks = {**{k: v for k, v in found_early.items() if k not in ids_late},
+                        **found_late}  # fmt: skip
+        n_short_checked = len(ids_early | ids_late)
         if short_checks:
             n_fixed = sum(1 for c in short_checks.values() if c["now"])
             log(
@@ -2549,13 +2579,14 @@ async def _attribute_speakers(
     if len(lines) < 2:
         return diar, {}
     cast_first = _cast_first(cx, len(lines))
+    cast_window = (cx.cfg.dub.speakers.cast_window_lines or None) if cast_first else None
 
     async def reading(k: int) -> Attribution | None:
         try:
             return await cx.call(
                 "text.speakers",
                 SpeakersReq(lang=src_lang, lines=lines, voices=voices, sample=k,
-                            cast_first=cast_first),
+                            cast_first=cast_first, cast_window=cast_window),
             )  # fmt: skip
         except (RoutingError, ProviderError) as e:
             log(f"      who says each line: reading {k + 1} failed ({str(e)[:200]})")

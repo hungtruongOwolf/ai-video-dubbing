@@ -202,6 +202,8 @@ class SpeakersReq(Model):
     # the whole script is read first, then every window at the same time from it. None (left
     # out of the call key): the windows one after the other, as before.
     cast_first: str | None = None
+    # M19: the lines of each window read at once, cast first (None: the engine's own window)
+    cast_window: int | None = None
 
 
 class Character(Model):

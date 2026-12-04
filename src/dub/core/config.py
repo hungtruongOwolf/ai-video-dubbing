@@ -378,6 +378,9 @@ class SpeakersCfg(Cfg):
     # M19: a script longer than one window of text.speakers is read cast first, then every
     # window at once (SpeakersReq.cast_first)
     parallel_windows: bool = False
+    # M19: the lines of each window read at once (0: the engine's own window_lines); smaller
+    # windows answer sooner. Only scripts read cast first (longer than one engine window).
+    cast_window_lines: int = 0
 
 
 class DubConfig(Cfg):

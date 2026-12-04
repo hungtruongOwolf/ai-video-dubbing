@@ -289,3 +289,55 @@ def test_a_line_the_translator_keeps_leaving_empty_is_kept_original(demo, tmp_pa
     srt = demo.parent / "interview.dub" / "interview.vi.srt"
     assert "Thank you, Lan" not in srt.read_text(encoding="utf-8")
     assert 1 in asked and max(asked) > 1  # the window first, then its halves down to the line
+
+
+def test_short_wordings_are_checked_while_the_forms_of_address_are_fixed(
+    demo, tmp_path, monkeypatch
+):
+    """M19: the short wordings are checked beside the address rounds: the lines of the windows
+    not translated again at once, those of the window translated again (a CJK character left in
+    its first translation) once it is final, each on the wording it is voiced from."""
+    import threading
+
+    from dub.providers.fake import FakeMT
+
+    translate, check = FakeMT.op_mt_translate, FakeMT.op_mt_check_short
+    calls: list[set[str]] = []  # the lines of each check call
+    checked: dict[str, list[str]] = {}
+    lock = threading.Lock()
+    bad: dict = {"first": None, "ids": set(), "again": 0}
+
+    def op_translate(self, req, ctx):
+        out = translate(self, req, ctx)
+        with lock:
+            if bad["first"] is None:
+                bad["first"], bad["ids"] = req.units[0].id, {u.id for u in req.units}
+            if req.units[0].id == bad["first"] and not req.feedback:
+                first = out.items[0]
+                out.items[0] = first.model_copy(update={"target": first.target + " 好",
+                                                        "short": first.short + " 好"})  # fmt: skip
+            bad["again"] += bool(req.feedback)
+        return out
+
+    def op_check(self, req, ctx):
+        with lock:
+            calls.append({it.unit_id for it in req.items})
+            for it in req.items:
+                checked.setdefault(it.unit_id, []).append(it.short)
+        return check(self, req, ctx)
+
+    monkeypatch.setattr(FakeMT, "op_mt_translate", op_translate)
+    monkeypatch.setattr(FakeMT, "op_mt_check_short", op_check)
+    ws = tmp_path / "ws"
+    assert run(demo, ws, "--profile", "final", "--speakers", "2") == 0
+    job = next(p for p in (ws / "jobs").iterdir() if "final" in p.name)
+    m = json.loads((job / "metrics.json").read_text(encoding="utf-8"))
+    assert bad["again"] == 1 and len(calls) == 2
+    # the lines of the other windows in one check, those of the window translated again in
+    # another (made once it was final)
+    assert any(c and not c & bad["ids"] for c in calls)
+    assert any(c and c <= bad["ids"] for c in calls)
+    # every line checked once, on the wording without the leftover character
+    assert all(len(v) == 1 for v in checked.values()), checked
+    assert not any("好" in s for v in checked.values() for s in v)
+    assert m["short_checked"] == len(checked)
