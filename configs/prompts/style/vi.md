@@ -22,6 +22,8 @@ Natural wording
 - Everyday Vietnamese words over Sino-Vietnamese calques of the source word in modern speech: "yên tâm" (not "phóng tâm"), "giữ gìn sức khỏe" (not "chú ý thân thể"). Heavy Sino-Vietnamese belongs to period dramas.
 - Spoken patterns for spoken ideas: "cái gì cũng được, mỗi tội ..." (fine in every way except), "... rồi còn gì" (impatience), "Tiện đường thôi.", "Không sao đâu.".
 - Idioms, jokes and trendy sayings by what they mean to a Vietnamese viewer, not word for word.
+- A source idiom, proverb or saying becomes a Vietnamese thành ngữ / tục ngữ with the same point when there is one this character would say ("nước đến chân mới nhảy", "qua cầu rút ván", "đàn gảy tai trâu", "kẻ tám lạng người nửa cân"); otherwise its meaning in plain spoken words. Match the point of the line, not its picture: a saying with the same image and another point is a false friend.
+- Do not add sayings for colour. A plain source line may take a Vietnamese thành ngữ only where a Vietnamese speaker would reach for that very one in this situation (someone who leaves everything to the last minute: "nước đến chân mới nhảy"; "Anh chạy đằng trời."), at most one such line in a batch of lines; never a proverb or a moral added to a line. At most one saying per line; none in documentary narration or speeches. Use the saying's short, spoken form so the line keeps to its slot.
 - Swearing at the source's strength, no stronger, no weaker; no dialect or obscenity the source does not have.
 - A line too long for its slot is condensed, not rushed: a slightly short line sounds more natural than a hurried one.
 

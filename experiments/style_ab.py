@@ -74,7 +74,11 @@ def main() -> int:
     ap.add_argument("--from", dest="src", required=True)
     ap.add_argument("--to", dest="tgt", required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--arms", default="nostyle,style")
+    ap.add_argument(
+        "--arms",
+        default="nostyle,style",
+        help="nostyle, style, or NAME=CONFIGS_DIR (the style text of that configs)",
+    )
     ap.add_argument("--workers", type=int, default=8)
     a = ap.parse_args()
 
@@ -94,19 +98,22 @@ def main() -> int:
     names = {w for g in sheet.glossary for w in syll(getattr(g, "target", "") or "")}
     names |= {w for s in sheet.cast.speakers for w in syll(s.name or "")}
 
+    roots = {x.split("=", 1)[0]: Path(x.split("=", 1)[1]) for x in a.arms.split(",") if "=" in x}
+    roots.setdefault("style", cfg.root)
+
     def translate(arm: str, idx: list[int]) -> dict:
         part = a.out / arm / "windows" / f"{idx[0]:05d}.json"  # kept: a stopped run resumes
         if part.exists():
             return json.loads(part.read_text(encoding="utf-8"))
         win = [units[i] for i in idx]
-        before = units[max(0, idx[0] - ctx_n): idx[0]]
-        after = units[idx[-1] + 1: idx[-1] + 1 + ctx_n]
+        before = units[max(0, idx[0] - ctx_n) : idx[0]]
+        after = units[idx[-1] + 1 : idx[-1] + 1 + ctx_n]
         req = TranslateReq(
             src_lang=a.src, tgt_lang=a.tgt, units=win, before=before, after=after,
             context=sheet.subset_for(before + win + after), speech_unit=lp.speech_unit,
             units_per_s=lp.units_per_s,
-            style=style_ops.compose(cfg.root, a.src, a.tgt, " ".join(u.text for u in win),
-                                    tcfg.max_lessons) if arm == "style" else "",
+            style=style_ops.compose(roots[arm], a.src, a.tgt, " ".join(u.text for u in win),
+                                    tcfg.max_lessons) if arm in roots else "",
         )  # fmt: skip
         for _attempt in range(3):
             try:
@@ -121,7 +128,7 @@ def main() -> int:
         return {}
 
     summary = {}
-    for arm in a.arms.split(","):
+    for arm in [x.split("=", 1)[0] for x in a.arms.split(",")]:
         d = a.out / arm
         f = d / "translations.json"
         if f.exists():

@@ -1,0 +1,72 @@
+{
+ "note": "Chinese drama lines with a chengyu, a saying or a two-part saying, and plain lines beside them. kind: example = one of the style guide's examples; heldout = a saying not in the guide; false_friend = a saying whose Vietnamese look-alike has another point; plain = no saying (a Vietnamese proverb here is one added for colour). want: a Vietnamese saying that fits, or the point a plain rendering must keep.",
+ "scenes": [
+  {
+   "summary": "Modern office drama. Manager Zhou (S1, male, 45) pressures a junior colleague Lin (S2, female, 26), who refuses to sign a falsified report; a coworker Chen (S3) is the manager's nephew.",
+   "cast": [["S1", "Chu Kiến Quốc", "male", "adult", "manager"], ["S2", "Lâm Hiểu", "female", "young", "junior employee"]],
+   "relations": [["S1", "S2", "boss to junior", "tôi", "cô"], ["S2", "S1", "junior to boss", "em", "anh"]],
+   "lines": [
+    ["S1", "小林，我好好跟你说你不听，你这是敬酒不吃吃罚酒。", "example", "rượu mời không uống lại muốn uống rượu phạt"],
+    ["S2", "周经理，这份报告的数据是错的，我不能签。", "plain", ""],
+    ["S1", "陈浩那小子不过是狐假虎威，仗着我是他舅舅。", "example", "cáo mượn oai hùm"],
+    ["S2", "明天九点开会，资料我今晚整理好。", "plain", ""],
+    ["S1", "今天不处理你，就是杀鸡儆猴，看谁还敢顶嘴。", "heldout", "giết gà dọa khỉ"],
+    ["S2", "项目刚做完就把我们踢开，这不是卸磨杀驴吗？", "heldout", "vắt chanh bỏ vỏ"]
+   ]
+  },
+  {
+   "summary": "Modern family drama. Mother (S1, female, 55) and her adult son Wei (S2, male, 28) argue about his sister's fight with her husband and his own job.",
+   "cast": [["S1", "Mẹ", "female", "adult", "mother"], ["S2", "Tiểu Vĩ", "male", "young", "son"]],
+   "relations": [["S1", "S2", "mother to son", "mẹ", "con"], ["S2", "S1", "son to mother", "con", "mẹ"]],
+   "lines": [
+    ["S2", "跟姐夫讲道理？那不是对牛弹琴吗？", "example", "đàn gảy tai trâu"],
+    ["S1", "你们姐弟俩半斤八两，谁也别说谁。", "example", "kẻ tám lạng người nửa cân"],
+    ["S1", "吵架这种事，一个巴掌拍不响。", "heldout", "một bàn tay không vỗ nên kêu"],
+    ["S2", "饭在锅里，你自己热一下。", "plain", ""],
+    ["S1", "明天就面试了，你现在才看书，临时抱佛脚有什么用？", "example", "nước đến chân mới nhảy"],
+    ["S2", "妈，你别担心，船到桥头自然直。", "heldout", "thuyền đến đầu cầu tự nhiên thẳng / rồi đâu sẽ vào đấy"],
+    ["S2", "他总是把事情拖到最后一刻才做。", "plain", "(no saying in the source)"]
+   ]
+  },
+  {
+   "summary": "Modern romance. Xu Nian (S1, female, 25) and Lu Chen (S2, male, 30), a couple, talk about his failed investment and her new job.",
+   "cast": [["S1", "Hứa Niệm", "female", "young", "girlfriend"], ["S2", "Lục Thần", "male", "adult", "boyfriend"]],
+   "relations": [["S1", "S2", "girlfriend to boyfriend", "em", "anh"], ["S2", "S1", "boyfriend to girlfriend", "anh", "em"]],
+   "lines": [
+    ["S2", "那十万块投进去，全打水漂了。", "example", "đổ sông đổ biển"],
+    ["S2", "想多赚一点，结果偷鸡不成蚀把米。", "example", "mất cả chì lẫn chài"],
+    ["S1", "忙了半年，到头来竹篮打水一场空。", "heldout", "xôi hỏng bỏng không / công cốc"],
+    ["S1", "亡羊补牢，犹未为晚，现在改还来得及。", "false_friend", "sửa bây giờ vẫn chưa muộn (not: mất bò mới lo làm chuồng)"],
+    ["S1", "新工作离家近，还能顺路接你，一举两得。", "example", "một công đôi việc"],
+    ["S1", "你吃了吗？我给你带了粥。", "plain", ""],
+    ["S2", "你别再骗我了。", "plain", ""]
+   ]
+  },
+  {
+   "summary": "Period drama (cổ trang). Magistrate Liu (S1, male, 50) scolds his clerk Zhang (S2, male, 30); later an old rival, General Wang (S3, male, 45), appears.",
+   "cast": [["S1", "Lưu đại nhân", "male", "adult", "magistrate"], ["S2", "Trương Tam", "male", "adult", "clerk"], ["S3", "Vương tướng quân", "male", "adult", "general, rival"]],
+   "relations": [["S1", "S2", "master to clerk", "ta", "ngươi"], ["S2", "S1", "clerk to master", "tiểu nhân", "đại nhân"], ["S1", "S3", "rivals", "ta", "ngươi"], ["S3", "S1", "rivals", "ta", "ngươi"]],
+   "lines": [
+    ["S1", "井底之蛙，也敢妄议朝政？", "example", "ếch ngồi đáy giếng"],
+    ["S2", "大人，小的知错了。", "plain", ""],
+    ["S1", "把茶端上来。", "plain", ""],
+    ["S3", "冤家路窄，又是你。", "heldout", "oan gia ngõ hẹp"],
+    ["S1", "一山不容二虎，今日你我只能留一个。", "heldout", "một núi không thể có hai hổ"],
+    ["S3", "不见棺材不落泪，给我打！", "heldout", "chưa thấy quan tài chưa đổ lệ"],
+    ["S1", "远水救不了近火，援兵三日后才到。", "heldout", "nước xa không cứu được lửa gần"]
+   ]
+  },
+  {
+   "summary": "Modern drama. Two old friends, Su (S1, female, 30) and Fang (S2, female, 30), say goodbye before Fang moves abroad, then talk about a scheming coworker.",
+   "cast": [["S1", "Tô Nhiên", "female", "adult", "friend"], ["S2", "Phương Ninh", "female", "adult", "friend"]],
+   "relations": [["S1", "S2", "close friends", "tớ", "cậu"], ["S2", "S1", "close friends", "tớ", "cậu"]],
+   "lines": [
+    ["S2", "别哭了，天下没有不散的筵席。", "heldout", "cuộc vui nào rồi cũng có lúc tàn"],
+    ["S1", "她就是趁公司乱的时候浑水摸鱼。", "example", "thừa nước đục thả câu"],
+    ["S1", "到了那边，入乡随俗，别太较真。", "heldout", "nhập gia tùy tục"],
+    ["S2", "我们以后视频聊天，好吗？", "plain", ""],
+    ["S1", "这件事以后再说吧。", "plain", ""]
+   ]
+  }
+ ]
+}
