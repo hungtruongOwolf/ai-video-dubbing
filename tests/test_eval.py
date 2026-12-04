@@ -70,3 +70,33 @@ def test_measures_of_a_job(cfg, tmp_path):
     assert m["lines"] == 5 and m["qa_failed"] == 1 and m["slow_lines"] == 1
     assert m["cut_off"] == 2 and m["tempo_over_1_1"] == 1 and m["tempo_under_0_9"] == 0
     assert m["onset_p95_ms"] == 60 and m["untranslated"] == 1 and m["cer_p95"] == 0.08
+
+
+def test_a_noisy_case_needs_a_bigger_change_to_fail(tmp_path):
+    """sim_p50 [higher, 0.02, 2.5]: a case whose own runs spread by sd 0.037 (zh-drama, M19)
+    fails only past 2.5 sd; a steady case keeps the 0.02 floor; too few runs: no widening."""
+    import json
+
+    for i, (a, b) in enumerate([(0.70, 0.52), (0.78, 0.53), (0.74, 0.52), (0.80, 0.53),
+                                (0.72, 0.52), (0.76, 0.53)]):  # fmt: skip
+        run = {"at": f"t{i}", "cases": {"noisy": {"sim_p50": a}, "steady": {"sim_p50": b},
+                                        **({"few": {"sim_p50": a}} if i < 2 else {})}}  # fmt: skip
+        (tmp_path / f"last_{i}.json").write_text(json.dumps(run), encoding="utf-8")
+    (tmp_path / "baseline.json").write_text(
+        json.dumps(  # the same run as last_5: counted once
+            {"at": "t5", "cases": json.loads((tmp_path / "last_5.json").read_text())["cases"]}
+        )
+    )
+    (tmp_path / "notes.json").write_text("[1, 2]")  # not a run
+    spread = ev.noise(tmp_path)
+    assert set(spread) == {"noisy", "steady"}  # "few" has 2 runs
+    assert 0.035 < spread["noisy"]["sim_p50"] < 0.04 and spread["steady"]["sim_p50"] < 0.006
+    checks = {"sim_p50": ["higher", 0.02, 2.5]}
+    base = {"noisy": {"sim_p50": 0.80}, "steady": {"sim_p50": 0.53}, "few": {"sim_p50": 0.80}}
+    now = {"noisy": {"sim_p50": 0.73}, "steady": {"sim_p50": 0.50}, "few": {"sim_p50": 0.77}}
+    rows, bad = ev.compare(base, now, checks, spread)
+    verdict = {r[0]: r[4] for r in rows}
+    assert verdict["noisy"].startswith("ok") or verdict["noisy"].startswith("better")
+    assert verdict["steady"] == "WORSE (tolerance 0.020)" and verdict["few"] == "WORSE"
+    assert bad == 2
+    assert ev.compare(base, {"noisy": {"sim_p50": 0.69}}, checks, spread)[1] == 1  # 0.11 > 2.5 sd

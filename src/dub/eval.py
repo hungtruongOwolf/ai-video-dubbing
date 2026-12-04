@@ -14,6 +14,7 @@ few minutes of excerpts in four languages catch that before a full run.
 from __future__ import annotations
 
 import json
+import statistics
 import time
 import urllib.parse
 import urllib.request
@@ -147,24 +148,68 @@ def measure(job_dir: Path, cfg, tgt_lang: str) -> dict[str, float]:
     }
 
 
+NOISE_MIN_RUNS = 5  # runs of a case before its spread is trusted
+
+
+def noise(root: Path) -> dict[str, dict[str, float]]:
+    """{case: {measure: standard deviation}} over the eval runs kept in `root` (baseline*.json,
+    last*.json, each run once). The runs span code versions, so this is an upper bound of the
+    run-to-run noise; a case with fewer than NOISE_MIN_RUNS runs has none.
+
+    Why (M19, 2026-12-04): sim_p50's tolerance (0.02) is under the spread of the cases with few,
+    short lines (zh-drama: sd 0.037 over 11 runs), so the gate failed on noise."""
+    seen: set[tuple] = set()
+    vals: dict[str, dict[str, list[float]]] = {}
+    for f in sorted(root.glob("*.json")):
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(d, dict) or not isinstance(d.get("cases"), dict):
+            continue
+        for case, ms in d["cases"].items():
+            key = (case, d.get("at"), json.dumps(ms, sort_keys=True))
+            if key in seen:  # the baseline is also the "last" run it was saved from
+                continue
+            seen.add(key)
+            for k, v in ms.items():
+                if isinstance(v, int | float):
+                    vals.setdefault(case, {}).setdefault(k, []).append(float(v))
+    out = {case: {k: statistics.stdev(xs) for k, xs in ms.items() if len(xs) >= NOISE_MIN_RUNS}
+           for case, ms in vals.items()}  # fmt: skip
+    return {case: sds for case, sds in out.items() if sds}
+
+
 def compare(
-    base: dict[str, dict], now: dict[str, dict], checks: dict[str, list]
+    base: dict[str, dict],
+    now: dict[str, dict],
+    checks: dict[str, list],
+    spread: dict[str, dict[str, float]] | None = None,
 ) -> tuple[list[tuple], int]:
-    """(case, measure, baseline, now, verdict) rows, and how many measures got worse."""
+    """(case, measure, baseline, now, verdict) rows, and how many measures got worse.
+
+    A check [better, tolerance, k] widens its tolerance to k standard deviations of the case's
+    own run-to-run spread (`noise`) where that is wider: a case that varies more by itself
+    needs a bigger change to count as worse."""
     out, bad = [], 0
     for case, vals in now.items():
         b = base.get(case)
-        for k, (better, tol) in checks.items():
+        for k, (better, tol, *rest) in checks.items():
             v = vals.get(k)
             if v is None:
                 continue
             if b is None or b.get(k) is None:
                 out.append((case, k, None, v, "new"))
                 continue
+            sd = (spread or {}).get(case, {}).get(k)
+            if rest and sd is not None:
+                tol = max(float(tol), float(rest[0]) * sd)
             delta = (v - b[k]) if better == "lower" else (b[k] - v)
             worse = delta > float(tol) + 1e-9
             bad += worse
             verdict = "WORSE" if worse else ("better" if delta < -1e-9 else "ok")
+            if rest and sd is not None and verdict != "ok":
+                verdict += f" (tolerance {float(tol):.3f})"
             out.append((case, k, b[k], v, verdict))
     return out, bad
 
@@ -216,7 +261,7 @@ def run_eval(
         log("[eval] no baseline yet: run `dub eval --save-baseline` on a version you trust")
         return 2
     base = json.loads(base_path.read_text(encoding="utf-8"))
-    rows, bad = compare(base["cases"], now, checks)
+    rows, bad = compare(base["cases"], now, checks, noise(root))
     _print_table(rows, log)
     verdict = "PASS" if not bad else f"FAIL ({bad} measures worse than their tolerance)"
     if failed:

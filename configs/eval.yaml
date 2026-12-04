@@ -19,7 +19,9 @@ cases:
 checks:
   qa_failed: [lower, 1]          # lines whose every take failed the QA gate
   cer_p95: [lower, 0.03]         # back-check character error rate
-  sim_p50: [higher, 0.02]        # voice likeness to the speaker (sim_ratio)
+  # voice likeness to the speaker (sim_ratio); a third value k widens the tolerance to k
+  # standard deviations of the case's own spread over the eval runs kept (eval.noise)
+  sim_p50: [higher, 0.02, 2.5]
   cut_off: [lower, 0]            # lines whose voice is cut off at the end (M15)
   tempo_over_1_1: [lower, 1]     # lines played over 1.1x the engine's own reading
   tempo_under_0_9: [lower, 1]    # ... under 0.9x

@@ -628,3 +628,11 @@ cache 47 GB, envs 18, models 17) is no longer read; deleting it is the owner's c
 **32 LLM calls in flight** (16 before, 864053a): one fresh drama run: the translation's window
 102 -> 75 s, no usage-limit error; the run took 611 s only because its separation ran while
 the workers were still loading (185 s against 64): ~490 s without it.
+
+**The gate's sim_p50 tolerance follows each case's own noise** (`sim_p50: [higher, 0.02, 2.5]`,
+eval.noise): the tolerance widens to 2.5 sd of the case's spread over the eval runs kept on
+this machine (>= 5 runs; an upper bound of the noise, the runs span code versions), never
+under 0.02. From the 14 runs kept on 2026-12-04: en-address 0.020, vi-documentary 0.025,
+zh-interview 0.032, es-spontaneous 0.038, ja-conversation 0.052, zh-short-drama 0.055,
+zh-drama and zh-cartoon 0.093. Replayed on the runs kept: the false alarm on zh-short-drama's
+0.825 -> 0.798 goes away; the bad run of steps=32 still fails on its 15 other measures.
