@@ -123,7 +123,9 @@ class PodConfig:
     # or on the pod's own disk, installed at boot like a pod in any data center (False), the
     # volume then holding the workspace only. 2026-12-04: the envs' package cache filled the
     # 100 GB volume (uv-cache 47 GB, envs 18, models 17, the workspace 10) and no pod booted;
-    # a cold boot on a pod's own disk took 280 s against 344-611 s from the volume.
+    # a cold boot on a pod's own disk took 280 s against 344-611 s from the volume. The model
+    # weights stay on the volume either way (pod/bootstrap.sh): downloaded at every boot, they
+    # once kept the TTS worker loading for 25 minutes.
     software_on_volume: bool = True
 
     @classmethod

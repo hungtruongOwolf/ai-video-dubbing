@@ -761,3 +761,21 @@ Where the 471 s go (fresh A): separation + transcription 72 s, turn-by-turn tran
 subtitles + speakers 152 s, script reading 27 s, translation 88 s (LLM), voicing 98 s, mix
 30 s. The self-references overlap the translation; the stages left on the critical path are
 the speakers step, the LLM translation, and the voicing after it.
+
+## The model weights back on the volume (2026-12-04, evening)
+
+A run on an RTX 4090 in EU-RO-1 (no RTX PRO 4500 in stock) never voiced a line: the TTS
+worker stayed "loading" for 25 minutes, then was given up ("worker 'tts' is not running"); the
+script reading waited 22 minutes on it and the job hit its timeout. A second 4090 showed why:
+since the old software left the volume (morning of 2026-12-04) and `software_on_volume: false`,
+every boot downloads the ~11 GB of model weights again, six workers at once, and there Hugging
+Face's transfers crawled: the xet client logged "connection struggling" and dropped to 4
+streams, one 1.3 GB file stood still at 268 MB for minutes, after 7 minutes 2 GB of the
+weights had arrived. The same files by plain HTTP from that pod came at 4-24 MB/s, so the
+host's network was not the floor; how fast a boot downloads is luck.
+
+Now (pod/bootstrap.sh): with the volume attached, `hf` and `models` are links to the volume
+like `ws`, so only the first boot downloads the weights; the envs stay on the pod's own disk
+(the package cache's many small files were what made boots from the volume slow). The volume
+was seeded from that pod (plain HTTP). FlashInfer, suspected first (measured on sm_120 only),
+was not the cause: the worker never got as far as loading OmniVoice.
