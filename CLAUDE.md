@@ -58,6 +58,9 @@ uv run dub lessons add|list|harvest --from zh --to vi ...        # reviewer corr
 uv run python tools/compare_jobs.py A=JOB_DIR B=JOB_DIR [--dnsmos]
 uv run python tools/listening_kit.py --video V --job A=DIR --job B=DIR --out DIR
 uv run dub mcp [--register | --install-desktop | --print-config]   # the MCP server
+uv run dub ui [--folder DIR] [--shortcut]   # the owner's library page (127.0.0.1:8767): folders,
+                                      # status per video, drag to dub; its queue starts `dub run`s
+                                      # and runs `dub down` when empty (src/dub/ui/)
 uv run dub up --candidates            # a pod with the candidate engines (status: candidate)
 ```
 

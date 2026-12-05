@@ -1,0 +1,942 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dubbing library</title>
+<style>
+  /* One file, no libraries, no web fonts: the page must stay light on the laptop. */
+  :root {
+    --bg: #f5f4f0; --panel: #ffffff; --ink: #1c1b18; --muted: #6d6b64; --line: #e3e0d8;
+    --chip: #ece9e2; --accent: #3557d6; --accent-ink: #ffffff; --accent-soft: #e6ebfb;
+    --ok: #2c7a4b; --warn: #a3620c; --bad: #c0392b; --shade: rgba(20, 18, 14, .55);
+    --thumb: #dad6cc; --lift: 0 6px 18px rgba(30, 26, 18, .10);
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111110; --panel: #1b1a18; --ink: #ecebe6; --muted: #9b9991; --line: #2e2d29;
+      --chip: #262521; --accent: #7d9cff; --accent-ink: #0b1020; --accent-soft: #1e2640;
+      --ok: #6fcf97; --warn: #f0b35a; --bad: #ff7a6b; --shade: rgba(0, 0, 0, .72);
+      --thumb: #2a2925; --lift: 0 6px 18px rgba(0, 0, 0, .45);
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; border: 1px solid var(--line); background: var(--panel);
+           border-radius: 9px; padding: 6px 12px; transition: border-color .12s, background .12s; }
+  button:hover { border-color: var(--muted); }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent);
+                   font-weight: 600; }
+  button.ghost { border-color: transparent; background: transparent; color: var(--muted); }
+  button.ghost:hover { color: var(--ink); background: var(--chip); }
+  button.danger { color: var(--bad); }
+  button:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  select, input[type=text] { border: 1px solid var(--line); background: var(--panel);
+                             border-radius: 9px; padding: 6px 10px; }
+  .num { font-variant-numeric: tabular-nums; }
+  [hidden] { display: none !important; }
+
+  .wrap { max-width: 1320px; margin: 0 auto; padding-block: 20px 120px;
+          padding-left: max(16px, env(safe-area-inset-left, 0px));
+          padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+
+  /* header */
+  .top { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
+  .mark { width: 38px; height: 38px; border-radius: 11px; background: var(--accent);
+          color: var(--accent-ink); display: grid; place-items: center; flex: none; }
+  .brand { flex: 1; min-width: 200px; }
+  h1 { font-size: 20px; margin: 0; font-weight: 700; letter-spacing: -.01em; }
+  .sub { color: var(--muted); font-size: 12.5px; margin: 1px 0 0; overflow-wrap: anywhere; }
+  .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .controls label { color: var(--muted); font-size: 13px; display: flex; gap: 6px; align-items: center; }
+
+  /* panels */
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+           padding: 14px 16px; margin-bottom: 14px; }
+  .panel h3, .board h3 { font-size: 11.5px; text-transform: uppercase; letter-spacing: .07em;
+                         color: var(--muted); margin: 0 0 10px; font-weight: 650; }
+  .roots { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; }
+  .roots li { display: flex; gap: 8px; align-items: center; }
+  .roots .p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .roots .miss { color: var(--bad); font-size: 12px; }
+  .addrow { display: flex; gap: 8px; flex-wrap: wrap; }
+  .addrow input { flex: 1; min-width: 200px; }
+  .check { display: flex; gap: 8px; align-items: center; margin-top: 12px; color: var(--muted);
+           font-size: 13px; }
+  .hint { color: var(--muted); font-size: 12.5px; margin: 6px 0 0; }
+  .empty { text-align: center; padding: 34px 16px; }
+  .empty p { color: var(--muted); max-width: 520px; margin: 0 auto 14px; }
+  pre.note { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 ui-monospace,
+             "Cascadia Mono", Consolas, monospace; background: var(--chip); border-radius: 9px;
+             padding: 10px 12px; margin: 8px 0 0; }
+
+  /* the two columns: the library, and the board where videos are sent */
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 20px;
+            align-items: start; }
+  @media (max-width: 920px) { .layout { grid-template-columns: minmax(0, 1fr); }
+                              .board { position: static; order: -1; max-height: none; } }
+
+  /* toolbar */
+  .tools { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+  .chip { border-radius: 999px; padding: 5px 12px; background: var(--chip);
+          border-color: transparent; font-size: 13px; }
+  .chip b { font-weight: 650; margin-left: 5px; opacity: .8; }
+  .chip[aria-pressed=true] { background: var(--ink); color: var(--bg); }
+  .tools .sp { flex: 1; }
+  .tools input { width: 190px; }
+  .newf { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: -4px 0 14px; }
+
+  /* folders and cards */
+  .folder { margin-bottom: 24px; }
+  .fhead { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px;
+           padding: 4px 6px 4px 2px; border-radius: 10px; }
+  .fhead[draggable=true] { cursor: grab; }
+  .fhead[draggable=true]:hover { background: var(--chip); }
+  .fhead h2 { font-size: 16px; margin: 0; font-weight: 650; overflow-wrap: anywhere; }
+  .fhead .path { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  .fhead .count { font-size: 12px; color: var(--muted); background: var(--chip);
+                  border-radius: 999px; padding: 2px 9px; }
+  .fhead .sp { flex: 1; }
+  .grip { color: var(--muted); font-size: 12px; letter-spacing: -2px; }
+  .fold { padding: 2px 6px; border: 0; background: transparent; color: var(--muted);
+          transition: transform .15s; }
+  .fold[aria-expanded=false] { transform: rotate(-90deg); }
+  .folder.closed .grid { display: none; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+          overflow: hidden; display: flex; flex-direction: column; min-width: 0;
+          transition: box-shadow .15s, transform .15s, border-color .15s; }
+  .card:hover { box-shadow: var(--lift); }
+  .card.pick { cursor: grab; }
+  .card.sel { border-color: var(--accent); box-shadow: 0 0 0 1.5px var(--accent); }
+  .card.ghosted { opacity: .45; }
+  .thumb { position: relative; aspect-ratio: 16 / 9; background: var(--thumb); max-width: 100%; }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .thumb .ph { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); }
+  .dur { position: absolute; right: 6px; bottom: 6px; background: rgba(0, 0, 0, .72); color: #fff;
+         font-size: 11.5px; border-radius: 5px; padding: 1px 6px; }
+  .pill { position: absolute; left: 6px; top: 6px; font-size: 11px; font-weight: 650;
+          border-radius: 999px; padding: 2px 9px; background: rgba(0, 0, 0, .62); color: #fff; }
+  .s-done .pill { background: var(--ok); }
+  .s-running .pill { background: var(--accent); color: var(--accent-ink); }
+  .s-queued .pill { background: var(--warn); }
+  .s-failed .pill, .s-stopped .pill { background: var(--bad); }
+  .tick { position: absolute; right: 6px; top: 6px; width: 26px; height: 26px; border-radius: 8px;
+          background: var(--panel); display: grid; place-items: center; cursor: pointer;
+          border: 1px solid var(--line); box-shadow: 0 1px 4px rgba(0, 0, 0, .25); }
+  .tick input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+  .play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 44px;
+          height: 44px; border-radius: 50%; border: 0; background: rgba(0, 0, 0, .6); color: #fff;
+          display: grid; place-items: center; opacity: 0; transition: opacity .15s; padding: 0; }
+  .card:hover .play, .play:focus-visible { opacity: 1; }
+  @media (hover: none) { .play { opacity: .85; } }
+  .body { padding: 9px 11px 11px; display: grid; gap: 4px; }
+  .name { font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+          overflow: hidden; overflow-wrap: anywhere; }
+  .meta { color: var(--muted); font-size: 12px; }
+  .stage { font-size: 12.5px; color: var(--accent); }
+  .err { font-size: 12.5px; color: var(--bad); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+  .acts button { padding: 4px 9px; font-size: 12.5px; }
+  .steps { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; margin-top: 3px; }
+  .steps i { height: 5px; border-radius: 3px; background: var(--chip); }
+  .steps i.on { background: var(--accent); }
+  .steps i.now { background: var(--accent); animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  @media (prefers-reduced-motion: reduce) { .steps i.now { animation: none; } }
+
+  /* the board */
+  .board { position: sticky; top: 12px; display: grid; gap: 12px; max-height: calc(100vh - 24px);
+           overflow: auto; }
+  .drop { border: 2px dashed var(--line); border-radius: 16px; padding: 22px 16px; text-align: center;
+          background: var(--panel); color: var(--muted); transition: all .15s; }
+  .drop svg { color: var(--accent); margin-bottom: 6px; }
+  .drop b { display: block; color: var(--ink); font-size: 15px; margin-bottom: 2px; }
+  .drop small { font-size: 12.5px; }
+  body.dnd-cards .drop { border-color: var(--accent); background: var(--accent-soft); }
+  .drop.over { transform: scale(1.02); border-style: solid; box-shadow: var(--lift); }
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
+  .runhead { display: flex; gap: 8px; align-items: center; margin-bottom: 4px; color: var(--muted);
+             font-size: 12.5px; }
+  .runhead .sp { flex: 1; }
+  .runv { padding: 7px 0; border-top: 1px solid var(--line); }
+  .runv:first-of-type { border-top: 0; }
+  .runv .n { font-weight: 600; overflow-wrap: anywhere; display: block; }
+  .runv .s { color: var(--muted); font-size: 12.5px; }
+  .qlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+  .qlist li { display: flex; gap: 8px; align-items: center; padding: 5px 6px; border-radius: 8px;
+              cursor: grab; border-top: 2px solid transparent; border-bottom: 2px solid transparent; }
+  .qlist li:hover { background: var(--chip); }
+  .qlist li.above { border-top-color: var(--accent); }
+  .qlist li.below { border-bottom-color: var(--accent); }
+  .qlist .n { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
+  .qlist .k { color: var(--muted); font-size: 12px; min-width: 18px; }
+  small.f { color: var(--muted); font-weight: 400; font-size: 12px; }
+  .qlist button { padding: 2px 7px; }
+
+  /* the selection bar */
+  .selbar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--panel);
+            border-top: 1px solid var(--line); box-shadow: 0 -6px 24px rgba(0, 0, 0, .08);
+            padding-block: 12px; padding-left: max(16px, env(safe-area-inset-left, 0px));
+            padding-right: max(16px, env(safe-area-inset-right, 0px)); z-index: 5; }
+  .selbar .in { max-width: 1320px; margin: 0 auto; display: flex; gap: 12px; align-items: center;
+                flex-wrap: wrap; }
+  .selbar .what { flex: 1; min-width: 220px; }
+  .selbar .what b { font-size: 15px; }
+  .selbar .what span { color: var(--muted); font-size: 13px; display: block; }
+
+  /* overlays */
+  .ov { position: fixed; inset: 0; background: var(--shade); display: grid; place-items: center;
+        padding: 16px; z-index: 10; }
+  .dlg { background: var(--panel); border-radius: 16px; width: min(560px, 100%); max-height: 90vh;
+         overflow: auto; padding: 20px; box-shadow: var(--lift); }
+  .dlg h2 { font-size: 18px; margin: 0 0 12px; }
+  .dlg ul { margin: 0 0 12px; padding: 0; list-style: none; max-height: 220px; overflow: auto;
+            border: 1px solid var(--line); border-radius: 10px; }
+  .dlg li { display: flex; gap: 10px; padding: 6px 10px; border-top: 1px solid var(--line); }
+  .dlg li:first-child { border-top: 0; }
+  .dlg li .n { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .dlg li .d { color: var(--muted); }
+  .dlg p { margin: 0 0 8px; }
+  .dlg .cost { font-size: 15px; }
+  .dlg .btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; flex-wrap: wrap; }
+  .targets { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px;
+             margin-top: 12px; }
+  .target { border: 2px dashed var(--line); border-radius: 12px; padding: 16px 12px; text-align: center;
+            transition: all .12s; }
+  .target b { display: block; overflow-wrap: anywhere; }
+  .target small { color: var(--muted); }
+  .target.over { border-color: var(--accent); border-style: solid; background: var(--accent-soft);
+                 transform: scale(1.03); }
+  .player { width: min(1000px, 100%); background: #000; border-radius: 14px; overflow: hidden; }
+  .player video { width: 100%; max-height: 72vh; display: block; background: #000; }
+  .pbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px 12px;
+          background: var(--panel); }
+  .pbar .t { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; }
+  .seg button[aria-pressed=true] { background: var(--ink); color: var(--bg); }
+  .toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); background: var(--ink);
+           color: var(--bg); padding: 9px 14px; border-radius: 10px; z-index: 20; max-width: 90vw;
+           font-size: 13px; }
+  .ups { position: fixed; left: 16px; bottom: 84px; width: min(340px, calc(100vw - 32px)); z-index: 15;
+         display: grid; gap: 6px; }
+  .up { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px;
+        box-shadow: var(--lift); font-size: 12.5px; }
+  .up .n { overflow-wrap: anywhere; }
+  .up .bar { height: 4px; background: var(--chip); border-radius: 2px; margin-top: 6px; overflow: hidden; }
+  .up .bar i { display: block; height: 100%; background: var(--accent); width: 0; }
+  .up.bad { color: var(--bad); }
+  .dragimg { position: fixed; top: -100px; left: -100px; background: var(--accent); color: var(--accent-ink);
+             padding: 6px 12px; border-radius: 999px; font-weight: 650; font-size: 13px; }
+  .foot { color: var(--muted); font-size: 12px; margin-top: 28px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="mark" aria-hidden="true">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></svg>
+    </div>
+    <div class="brand">
+      <h1 data-t="title"></h1>
+      <p class="sub" id="rootsLine"></p>
+    </div>
+    <div class="controls">
+      <label><span data-t="to"></span> <select id="to"></select></label>
+      <button id="podBtn" data-t="pod"></button>
+      <button id="foldersBtn" data-t="folders" aria-expanded="false"></button>
+    </div>
+  </header>
+
+  <section class="panel" id="foldersPanel" hidden>
+    <h3 data-t="folders"></h3>
+    <ul class="roots" id="roots"></ul>
+    <div class="addrow">
+      <input type="text" id="rootIn">
+      <button id="rootAdd" data-t="add"></button>
+      <button id="rootPick" data-t="pick"></button>
+    </div>
+    <label class="check"><input type="checkbox" id="autoDown"> <span data-t="autoDown"></span></label>
+  </section>
+
+  <section class="panel" id="podPanel" hidden>
+    <h3 data-t="podTitle"></h3>
+    <pre class="note" id="podText"></pre>
+    <div class="acts" style="margin-top:10px">
+      <button class="danger" id="podDown" data-t="podDown"></button>
+      <button class="ghost" id="podClose" data-t="close"></button>
+    </div>
+  </section>
+
+  <div class="layout">
+    <main>
+      <div class="tools" id="tools">
+        <span id="chips" style="display:contents"></span>
+        <span class="sp"></span>
+        <input type="text" id="q">
+        <button id="newFolderBtn" data-t="newFolder"></button>
+      </div>
+      <div class="newf" id="newf" hidden>
+        <select id="nfRoot"></select>
+        <input type="text" id="nfName">
+        <button class="primary" id="nfMake" data-t="make"></button>
+        <button class="ghost" id="nfCancel" data-t="cancel"></button>
+      </div>
+      <div id="lib"></div>
+      <p class="foot" data-t="keepOpen"></p>
+    </main>
+
+    <aside class="board">
+      <div class="drop" id="drop">
+        <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+        <b data-t="dropTitle"></b>
+        <small data-t="dropHint"></small>
+      </div>
+      <div class="box" id="nowBox" hidden></div>
+      <div class="box" id="queueBox" hidden></div>
+      <div class="box" id="podBox" hidden></div>
+    </aside>
+  </div>
+</div>
+
+<div class="selbar" id="selbar" hidden>
+  <div class="in">
+    <div class="what"><b id="selN"></b><span id="selInfo" class="num"></span></div>
+    <button class="ghost" id="selClear" data-t="clear"></button>
+    <button class="primary" id="selGo"></button>
+  </div>
+</div>
+
+<div class="ov" id="confirm" hidden>
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="cTitle">
+    <h2 id="cTitle"></h2>
+    <ul id="cList"></ul>
+    <p class="cost" id="cCost"></p>
+    <p class="hint" id="cHow"></p>
+    <div class="btns">
+      <button id="cNo" data-t="cancel"></button>
+      <button class="primary" id="cYes" data-t="start"></button>
+    </div>
+  </div>
+</div>
+
+<div class="ov" id="filesOv" hidden>
+  <div class="dlg" style="width:min(760px,100%)">
+    <h2 data-t="filesTitle"></h2>
+    <p class="hint" data-t="filesHint"></p>
+    <div class="targets" id="targets"></div>
+  </div>
+</div>
+
+<div class="ov" id="player" hidden>
+  <div class="player" role="dialog" aria-modal="true">
+    <video id="vid" controls playsinline preload="metadata"></video>
+    <div class="pbar">
+      <span class="t" id="pTitle"></span>
+      <span class="seg" id="pSeg">
+        <button id="pDub" data-t="versionDub"></button>
+        <button id="pOrig" data-t="versionOrig"></button>
+      </span>
+      <button id="pOpen" data-t="openPlayer"></button>
+      <button id="pShow" data-t="showFolder"></button>
+      <button class="ghost" id="pClose" data-t="close"></button>
+    </div>
+  </div>
+</div>
+
+<div class="ups" id="ups"></div>
+<div class="toast" id="toast" hidden></div>
+<div class="dragimg" id="dragimg"></div>
+
+<script>
+"use strict";
+const STR = {
+  vi: {
+    title: "Thư viện lồng tiếng", to: "Lồng sang", pod: "Pod", folders: "Thư mục video",
+    all: "Tất cả", new: "Chưa lồng", queued: "Đang chờ", running: "Đang lồng", done: "Đã xong",
+    failed: "Lỗi", stopped: "Đã dừng", working: "Đang làm", problems: "Lỗi / dừng",
+    search: "Tìm tên video…", newFolder: "+ Thư mục mới", make: "Tạo", folderName: "Tên thư mục, ví dụ Phim A",
+    noRoots: "Thêm thư mục chứa video để bắt đầu. Mỗi thư mục con (ví dụ một bộ phim) hiện thành một nhóm riêng.",
+    addPath: "Dán đường dẫn thư mục, ví dụ E:\\Phim\\Bộ A",
+    add: "Thêm", pick: "Chọn thư mục…", remove: "Bỏ", missing: "không tìm thấy",
+    autoDown: "Tự tắt pod khi hàng chờ xong",
+    noVideos: "Chưa có video nào. Kéo file video từ Explorer thả vào trang này, hoặc chép vào thư mục.",
+    noMatch: "Không có video nào khớp bộ lọc.", emptyFolder: "Thư mục trống: kéo file video vào trang để chép vào đây.",
+    doneCount: "{d}/{n} đã xong", selectNew: "Chọn {n} chưa lồng", dragFolder: "Kéo cả thư mục sang ô Lồng tiếng",
+    selected: "Đã chọn {n} video", total: "tổng {d}", est: "ước tính ~{m} phút, ${lo}–{hi}",
+    unknownDur: "{k} video chưa đọc được độ dài", clear: "Bỏ chọn", go: "Lồng tiếng {n} video",
+    confirmTitle: "Lồng tiếng {n} video sang {lang}?",
+    confirmCost: "Việc này thuê máy GPU trên tài khoản Runpod của bạn, khoảng ${a}–{b} mỗi giờ. Ước tính khoảng {m} phút, tức ${lo}–{hi}.",
+    confirmHow: "Mỗi lượt chạy {b} video. Bản dịch dùng gói Claude của bạn.",
+    confirmDown: "Khi hàng chờ xong, pod sẽ tự tắt.",
+    confirmNoDown: "Pod sẽ không tự tắt (tuỳ chọn đang tắt): nhớ bấm Pod → Tắt pod khi xong.",
+    confirmSkip: "{k} video đã xong hoặc đang làm nên được bỏ qua.",
+    cancel: "Huỷ", start: "Bắt đầu lồng tiếng",
+    dropTitle: "Lồng tiếng", dropHint: "Kéo video hoặc cả thư mục vào đây. Hoặc tick chọn rồi bấm nút ở dưới.",
+    nowWorking: "Đang lồng", queue: "Hàng chờ", stop: "Dừng", stopSure: "Chắc chắn dừng?",
+    prep: "đang chuẩn bị (thuê pod, đọc phụ đề trong hình)", step: "Bước {s}/{n}",
+    minutes: "{m} phút", unqueue: "Bỏ khỏi hàng chờ", batchNote: "chạy {b} video một lượt · kéo để đổi thứ tự",
+    watchDub: "Xem bản lồng", watch: "Xem", showFolder: "Mở thư mục", openPlayer: "Mở bằng trình phát",
+    versionDub: "Bản lồng", versionOrig: "Bản gốc", downing: "Đang tắt pod…",
+    podTitle: "Tình trạng pod", podDown: "Tắt pod", podLoading: "Đang hỏi Runpod…",
+    queuedOk: "Đã thêm {n} video vào hàng chờ", close: "Đóng",
+    filesTitle: "Chép video vào thư mục nào?", filesHint: "Thả lên một thư mục. File gốc vẫn giữ nguyên chỗ cũ (đây là bản sao).",
+    topFolder: "thư mục gốc", nVideos: "{n} video", copying: "Đang chép", copied: "Đã chép {n} video",
+    notVideo: "Bỏ qua {n} file không phải video",
+    keepOpen: "Giữ cửa sổ dub ui mở để hàng chờ chạy tiếp. Nếu lỡ đóng, video đang lồng vẫn chạy xong; hàng chờ đi tiếp khi mở lại.",
+    lostConn: "Mất kết nối với dub ui. Cửa sổ đó còn mở không?",
+    podNote: "Pod", waitingDown: "Xong hàng chờ; sắp tắt pod.",
+    stages: {1: "giải mã âm thanh", 2: "tách giọng, nhận dạng lời", 3: "tìm ai đang nói",
+             4: "đọc cả kịch bản", 5: "dịch", 6: "lồng giọng", 7: "trộn âm, xuất phụ đề"},
+    langs: {vi: "tiếng Việt", en: "tiếng Anh", zh: "tiếng Trung", ja: "tiếng Nhật",
+            es: "tiếng Tây Ban Nha", th: "tiếng Thái"},
+  },
+  en: {
+    title: "Dubbing library", to: "Dub into", pod: "Pod", folders: "Video folders",
+    all: "All", new: "Not dubbed", queued: "Queued", running: "Dubbing", done: "Done",
+    failed: "Failed", stopped: "Stopped", working: "In progress", problems: "Failed / stopped",
+    search: "Search videos…", newFolder: "+ New folder", make: "Create", folderName: "Folder name, e.g. Series A",
+    noRoots: "Add a folder with videos to start. Each subfolder (a series, say) shows as its own group.",
+    addPath: "Paste a folder path, e.g. E:\\Videos\\Series A",
+    add: "Add", pick: "Choose folder…", remove: "Remove", missing: "not found",
+    autoDown: "Stop the pod when the queue is done",
+    noVideos: "No videos yet. Drag video files from Explorer onto this page, or copy them into the folder.",
+    noMatch: "No video matches the filter.", emptyFolder: "Empty: drag video files onto the page to copy them here.",
+    doneCount: "{d}/{n} done", selectNew: "Select {n} not dubbed", dragFolder: "Drag the whole folder to Dub",
+    selected: "{n} videos selected", total: "{d} in all", est: "about {m} min, ${lo}–{hi}",
+    unknownDur: "{k} without a known length yet", clear: "Clear", go: "Dub {n} videos",
+    confirmTitle: "Dub {n} videos into {lang}?",
+    confirmCost: "This rents a GPU on your Runpod account, about ${a}–{b} an hour. Estimated {m} minutes, so ${lo}–{hi}.",
+    confirmHow: "{b} videos run at a time. The translation uses your Claude plan.",
+    confirmDown: "When the queue is done the pod is stopped.",
+    confirmNoDown: "The pod will not be stopped by itself (the option is off): use Pod → Stop pod.",
+    confirmSkip: "{k} videos are done or in progress and are left out.",
+    cancel: "Cancel", start: "Start dubbing",
+    dropTitle: "Dub", dropHint: "Drag videos or a whole folder here. Or tick them and use the button below.",
+    nowWorking: "Dubbing now", queue: "Queue", stop: "Stop", stopSure: "Stop it?",
+    prep: "getting ready (renting the pod, reading on-screen subtitles)", step: "Step {s}/{n}",
+    minutes: "{m} min", unqueue: "Remove from queue", batchNote: "{b} videos at a time · drag to reorder",
+    watchDub: "Watch the dub", watch: "Watch", showFolder: "Show in folder", openPlayer: "Open in player",
+    versionDub: "Dub", versionOrig: "Original", downing: "Stopping the pod…",
+    podTitle: "Pod status", podDown: "Stop pod", podLoading: "Asking Runpod…",
+    queuedOk: "{n} videos queued", close: "Close",
+    filesTitle: "Copy the videos into which folder?", filesHint: "Drop them on a folder. The files stay where they are (this is a copy).",
+    topFolder: "top folder", nVideos: "{n} videos", copying: "Copying", copied: "{n} videos copied",
+    notVideo: "{n} files that are not videos left out",
+    keepOpen: "Keep the dub ui window open so the queue goes on. A dub already started finishes if it is closed; the queue resumes when it is opened again.",
+    lostConn: "Lost the connection to dub ui. Is its window still open?",
+    podNote: "Pod", waitingDown: "Queue done; the pod is about to be stopped.",
+    stages: {}, langs: {vi: "Vietnamese", en: "English", zh: "Chinese", ja: "Japanese",
+                        es: "Spanish", th: "Thai"},
+  },
+};
+const L = (navigator.language || "en").toLowerCase().startsWith("vi") ? "vi" : "en";
+document.documentElement.lang = L;
+const T = STR[L];
+function t(key, vars) {
+  let s = T[key] ?? STR.en[key] ?? key;
+  for (const [k, v] of Object.entries(vars || {})) s = s.split("{" + k + "}").join(v);
+  return s;
+}
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+function store(key, val) {
+  try { if (val === undefined) return JSON.parse(localStorage.getItem(key) || "null"); localStorage.setItem(key, JSON.stringify(val)); }
+  catch (e) { return null; }
+}
+function dur(s) {
+  if (s == null) return "";
+  s = Math.round(s);
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(x).padStart(2, "0");
+}
+const langName = (c) => T.langs[c] || STR.en.langs[c] || c;
+function stageText(v) {
+  if (!v.step) return t("prep");
+  const name = T.stages[v.step] || v.stage || "";
+  return t("step", {s: v.step, n: v.steps || 7}) + (name ? " · " + name : "");
+}
+function steps(step, n) {
+  let h = '<div class="steps" aria-hidden="true">';
+  for (let i = 1; i <= (n || 7); i++) h += `<i class="${i < step ? "on" : i === step ? "now" : ""}"></i>`;
+  return h + "</div>";
+}
+async function api(path, body) {
+  const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {})});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+let toastTimer;
+function toast(msg) {
+  const el = $("toast");
+  el.textContent = msg; el.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => (el.hidden = true), 4500);
+}
+
+document.querySelectorAll("[data-t]").forEach((el) => (el.textContent = t(el.dataset.t)));
+document.title = t("title");
+$("rootIn").placeholder = t("addPath");
+$("q").placeholder = t("search");
+$("nfName").placeholder = t("folderName");
+
+let S = null;                       // the last /api/state
+const selected = new Set();
+let filter = store("dub-ui-filter") || "all";
+let query = "";
+const closed = new Set(store("dub-ui-closed") || []);
+const last = {};                    // the last HTML of each part: only what changed is redrawn
+let dragging = false;               // no redraw under a drag: it would drop what is dragged
+let player = {id: null, which: "dub"};
+
+const SELECTABLE = new Set(["new", "failed", "stopped"]);
+const FILTERS = [
+  ["all", () => true],
+  ["new", (v) => v.status === "new"],
+  ["working", (v) => v.status === "running" || v.status === "queued"],
+  ["done", (v) => v.status === "done"],
+  ["problems", (v) => v.status === "failed" || v.status === "stopped"],
+];
+// a folder's key, also kept in data-* attributes: JSON, as the HTML parser would turn a
+// control character such as U+0000 into U+FFFD and the key would no longer match
+const keyOf = (root, folder) => JSON.stringify([root, folder]);
+const rootName = (r) => r.split(/[\\/]/).filter(Boolean).pop() || r;
+function folderTitle(f) { return f.folder ? f.folder.split("/").join(" / ") : rootName(f.root); }
+function put(id, html) { if (last[id] !== html) { $(id).innerHTML = html; last[id] = html; } }
+
+function card(v) {
+  const pick = SELECTABLE.has(v.status), sel = selected.has(v.id);
+  const date = new Date((v.done_at || v.mtime) * 1000).toLocaleDateString(L);
+  let extra = "";
+  if (v.status === "running") extra = `<div class="stage">${esc(stageText(v))}</div>${steps(v.step || 0, v.steps)}`;
+  else if ((v.status === "failed" || v.status === "stopped") && v.error) extra = `<div class="err" title="${esc(v.error)}">${esc(v.error)}</div>`;
+  let acts = "";
+  if (v.status === "done") acts = `<div class="acts"><button data-play="${v.id}" data-which="dub">${t("watchDub")}</button><button data-show="${v.id}" data-which="dub">${t("showFolder")}</button></div>`;
+  else if (v.status === "queued") acts = `<div class="acts"><button data-unqueue="${v.id}">${t("unqueue")}</button></div>`;
+  const img = v.thumb ? `<img loading="lazy" decoding="async" draggable="false" alt="" src="/thumb/${v.id}.jpg">` :
+    `<div class="ph"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4-2.5z" fill="currentColor"/></svg></div>`;
+  return `<article class="card s-${v.status}${sel ? " sel" : ""}${pick ? " pick" : ""}" data-card="${v.id}"${pick ? ' draggable="true"' : ""}>
+    <div class="thumb">${img}
+      ${v.duration_s != null ? `<span class="dur num">${dur(v.duration_s)}</span>` : ""}
+      <span class="pill">${t(v.status)}</span>
+      ${pick ? `<label class="tick"><input type="checkbox" data-sel="${v.id}" ${sel ? "checked" : ""} aria-label="${esc(v.name)}"></label>` : ""}
+      <button class="play" data-play="${v.id}" data-which="${v.status === "done" ? "dub" : "orig"}" aria-label="${t("watch")}" draggable="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></button>
+    </div>
+    <div class="body">
+      <div class="name" title="${esc(v.path)}">${esc(v.name)}</div>
+      <div class="meta num">${v.size_mb} MB · ${esc(date)}</div>
+      ${extra}${acts}
+    </div>
+  </article>`;
+}
+
+function renderLib() {
+  if (!S.roots.length) {
+    put("lib", `<div class="panel empty"><p>${t("noRoots")}</p><div class="addrow" style="max-width:640px;margin:0 auto">
+      <input type="text" id="rootIn2" placeholder="${esc(t("addPath"))}"><button class="primary" id="rootAdd2">${t("add")}</button>
+      ${S.picker ? `<button id="rootPick2">${t("pick")}</button>` : ""}</div></div>`);
+    return;
+  }
+  const f = FILTERS.find((x) => x[0] === filter)[1];
+  const q = query.trim().toLowerCase();
+  const byFolder = new Map();
+  for (const v of S.videos) {
+    const k = keyOf(v.root, v.folder);
+    if (!byFolder.has(k)) byFolder.set(k, []);
+    byFolder.get(k).push(v);
+  }
+  let html = "";
+  for (const fo of S.folders) {
+    const k = keyOf(fo.root, fo.folder);
+    const all = byFolder.get(k) || [];
+    const shown = all.filter((v) => f(v) && (!q || v.name.toLowerCase().includes(q)));
+    if (!all.length && !(fo.folder && filter === "all" && !q)) continue;  // empty folders: shown with "all" only
+    if (all.length && !shown.length) continue;
+    const done = all.filter((v) => v.status === "done").length;
+    const fresh = all.filter((v) => SELECTABLE.has(v.status));
+    const isClosed = closed.has(k);
+    html += `<section class="folder${isClosed ? " closed" : ""}">
+      <div class="fhead"${fresh.length ? ` draggable="true" data-dragfolder="${esc(k)}" title="${esc(t("dragFolder"))}"` : ""}>
+        <button class="fold" data-fold="${esc(k)}" aria-expanded="${!isClosed}" aria-label="${esc(folderTitle(fo))}" draggable="false">▾</button>
+        ${fresh.length ? '<span class="grip" aria-hidden="true">⋮⋮</span>' : ""}
+        <h2>${esc(folderTitle(fo))}</h2>
+        ${all.length ? `<span class="count num">${t("doneCount", {d: done, n: all.length})}</span>` : ""}
+        ${S.roots.length > 1 ? `<span class="path">${esc(fo.folder ? rootName(fo.root) : fo.root)}</span>` : ""}
+        <span class="sp"></span>
+        ${fresh.some((v) => !selected.has(v.id)) ? `<button class="ghost" data-selfolder="${esc(k)}" draggable="false">${t("selectNew", {n: fresh.filter((v) => !selected.has(v.id)).length})}</button>` : ""}
+      </div>
+      ${all.length ? `<div class="grid">${shown.map(card).join("")}</div>` : `<p class="hint" style="margin:0 0 0 30px">${t("emptyFolder")}</p>`}
+    </section>`;
+  }
+  if (!html) html = `<div class="panel empty"><p>${S.videos.length ? t("noMatch") : t("noVideos")}</p></div>`;
+  put("lib", html);
+}
+
+function renderTools() {
+  put("chips", FILTERS.map(([k, f]) => `<button class="chip" data-filter="${k}" aria-pressed="${k === filter}">${t(k)}<b class="num">${S.videos.filter(f).length}</b></button>`).join(""));
+  $("newFolderBtn").hidden = !S.roots.length;
+  put("nfRoot", S.roots.map((r, i) => `<option value="${i}">${esc(rootName(r.path))}</option>`).join(""));
+  $("nfRoot").hidden = S.roots.length < 2;
+}
+
+function renderBoard() {
+  let now = "";
+  for (const r of S.active) {
+    now += `<div class="runhead"><span class="num">${t("minutes", {m: r.minutes})} · ${esc(langName(r.to))}</span><span class="sp"></span>
+      <button class="danger" data-stop="${r.id}">${t("stop")}</button></div>`;
+    for (const v of r.videos) {
+      now += `<div class="runv"><span class="n">${esc(v.name)} <small class="f">${esc(v.folder)}</small></span><span class="s">${esc(v.error || stageText(v))}</span>${steps(v.step || 0, v.steps)}</div>`;
+    }
+  }
+  $("nowBox").hidden = !now;
+  put("nowBox", now && `<h3>${t("nowWorking")}</h3>${now}`);
+  let q = "";
+  if (S.queue.length) {
+    q = `<h3>${t("queue")} · <span class="num">${S.queue.length}</span></h3><ul class="qlist" id="qlist">` +
+      S.queue.map((x, i) => `<li draggable="true" data-qid="${x.id}"><span class="k num">${i + 1}</span><span class="n">${esc(x.name)} <small class="f">${esc(x.folder)}</small></span><button class="ghost" data-unqueue="${x.id}" aria-label="${t("unqueue")}" draggable="false">✕</button></li>`).join("") +
+      `</ul><p class="hint">${t("batchNote", {b: S.batch})}</p>`;
+  }
+  $("queueBox").hidden = !q;
+  put("queueBox", q);
+  let note = S.downing ? t("downing") :
+    (!S.active.length && !S.queue.length && S.down_pending && S.auto_down ? t("waitingDown") : "");
+  let pod = "";
+  if (note || S.pod_note) pod = `<h3>${t("podNote")}</h3>${note ? `<p class="hint" style="margin:0">${esc(note)}</p>` : ""}${S.pod_note && !S.downing ? `<pre class="note">${esc(S.pod_note)}</pre>` : ""}`;
+  $("podBox").hidden = !pod;
+  put("podBox", pod);
+}
+
+function renderHead() {
+  $("rootsLine").textContent = S.roots.map((r) => r.path).join(" · ");
+  const sel = $("to");
+  const opts = S.languages.map((c) => `<option value="${c}">${esc(langName(c))}</option>`).join("");
+  if (sel.dataset.opts !== opts) { sel.innerHTML = opts; sel.dataset.opts = opts; }
+  if (document.activeElement !== sel) sel.value = S.to;
+  put("roots", S.roots.map((r) => `<li><span class="p">${esc(r.path)}</span>
+    ${r.exists ? "" : `<span class="miss">${t("missing")}</span>`}
+    <button class="ghost" data-unroot="${esc(r.path)}">${t("remove")}</button></li>`).join(""));
+  $("autoDown").checked = !!S.auto_down;
+  $("rootPick").hidden = !S.picker;
+}
+
+function selection() {
+  const byId = new Map(S.videos.map((v) => [v.id, v]));
+  for (const id of [...selected]) { const v = byId.get(id); if (!v || !SELECTABLE.has(v.status)) selected.delete(id); }
+  return [...selected].map((id) => byId.get(id));
+}
+function estimate(vs) {
+  const e = S.estimate, known = vs.filter((v) => v.duration_s != null);
+  const total = known.reduce((a, v) => a + v.duration_s, 0);
+  const s = e.boot_s + e.s_per_s * total;
+  return {total, unknown: vs.length - known.length, minutes: Math.max(1, Math.round(s / 60)),
+          lo: (s / 3600 * e.per_h[0]).toFixed(2), hi: (s / 3600 * e.per_h[1]).toFixed(2)};
+}
+function renderSel() {
+  const vs = selection();
+  $("selbar").hidden = !vs.length;
+  if (!vs.length) return;
+  const e = estimate(vs);
+  $("selN").textContent = t("selected", {n: vs.length});
+  let info = t("total", {d: dur(e.total)}) + " · " + t("est", {m: e.minutes, lo: e.lo, hi: e.hi});
+  if (e.unknown) info += " · " + t("unknownDur", {k: e.unknown});
+  $("selInfo").textContent = info;
+  $("selGo").textContent = t("go", {n: vs.length});
+}
+function render() { if (!S || dragging) return; renderHead(); renderTools(); renderBoard(); renderLib(); renderSel(); }
+
+// ------------------------------------------------------------------ polling: slower when hidden
+let failures = 0, pollTimer;
+async function poll() {
+  clearTimeout(pollTimer);
+  try {
+    const r = await fetch("/api/state", {cache: "no-store"});
+    S = await r.json();
+    if (failures > 2) $("toast").hidden = true;
+    failures = 0;
+    render();
+  } catch (e) {
+    if (++failures === 3) toast(t("lostConn"));
+  }
+  pollTimer = setTimeout(poll, document.hidden ? 20000 : 3000);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+
+// ------------------------------------------------------------------ confirm and send
+function ask(ids) {
+  const byId = new Map(S.videos.map((v) => [v.id, v]));
+  const vs = ids.map((i) => byId.get(i)).filter((v) => v && SELECTABLE.has(v.status));
+  const skipped = ids.length - vs.length;
+  if (!vs.length) { toast(t("confirmSkip", {k: skipped})); return; }
+  selected.clear(); vs.forEach((v) => selected.add(v.id)); render();
+  const e = estimate(vs);
+  $("cTitle").textContent = t("confirmTitle", {n: vs.length, lang: langName(S.to)});
+  put("cList", vs.map((v) => `<li><span class="n">${esc(v.name)}</span><span class="d num">${dur(v.duration_s)}</span></li>`).join(""));
+  $("cCost").textContent = t("confirmCost", {a: S.estimate.per_h[0].toFixed(2), b: S.estimate.per_h[1].toFixed(2), m: e.minutes, lo: e.lo, hi: e.hi});
+  $("cHow").textContent = [t("confirmHow", {b: S.batch}), S.auto_down ? t("confirmDown") : t("confirmNoDown"),
+    skipped ? t("confirmSkip", {k: skipped}) : ""].filter(Boolean).join(" ");
+  $("confirm").hidden = false; $("cYes").focus();
+}
+$("selGo").addEventListener("click", () => ask([...selected]));
+$("cNo").addEventListener("click", () => ($("confirm").hidden = true));
+$("cYes").addEventListener("click", async () => {
+  const ids = selection().map((v) => v.id);
+  $("cYes").disabled = true;
+  try {
+    const r = await api("/api/submit", {ids, to: S.to});
+    selected.clear(); $("confirm").hidden = true; toast(t("queuedOk", {n: r.queued}));
+    await poll();
+  } catch (err) { toast(err.message); }
+  finally { $("cYes").disabled = false; }
+});
+
+// ------------------------------------------------------------------ clicks
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("button, input[data-sel], [data-card]");
+  if (!b) return;
+  const d = b.dataset;
+  try {
+    if (d.sel) { b.checked ? selected.add(d.sel) : selected.delete(d.sel); renderLib(); renderSel(); return; }
+    if (d.play) return openPlayer(d.play, d.which);
+    if (d.show) return void await api("/api/show", {id: d.show, v: d.which});
+    if (d.unqueue) { await api("/api/unqueue", {id: d.unqueue}); return poll(); }
+    if (d.filter) { filter = d.filter; store("dub-ui-filter", filter); return render(); }
+    if (d.fold) { closed.has(d.fold) ? closed.delete(d.fold) : closed.add(d.fold); store("dub-ui-closed", [...closed]); return renderLib(); }
+    if (d.selfolder) {
+      for (const v of S.videos) if (keyOf(v.root, v.folder) === d.selfolder && SELECTABLE.has(v.status)) selected.add(v.id);
+      renderLib(); renderSel(); return;
+    }
+    if (d.unroot) { await api("/api/roots", {remove: d.unroot}); return poll(); }
+    if (d.stop) {
+      if (b.dataset.armed) { b.disabled = true; await api("/api/stop", {run: d.stop}); return poll(); }
+      b.dataset.armed = "1"; b.textContent = t("stopSure");
+      setTimeout(() => { delete b.dataset.armed; b.textContent = t("stop"); }, 4000);
+      return;
+    }
+    if (d.card) {
+      const v = S.videos.find((x) => x.id === d.card);
+      if (v && SELECTABLE.has(v.status) && !e.target.closest(".tick")) {
+        selected.has(v.id) ? selected.delete(v.id) : selected.add(v.id);
+        renderLib(); renderSel();
+      }
+      return;
+    }
+    if (b.id === "rootAdd" || b.id === "rootAdd2") {
+      const input = $(b.id === "rootAdd" ? "rootIn" : "rootIn2");
+      if (!input.value.trim()) return;
+      await api("/api/roots", {add: input.value}); input.value = ""; return poll();
+    }
+    if (b.id === "rootPick" || b.id === "rootPick2") { await api("/api/pick", {}); return poll(); }
+  } catch (err) { toast(err.message); }
+});
+$("foldersBtn").addEventListener("click", () => {
+  const p = $("foldersPanel"); p.hidden = !p.hidden;
+  $("foldersBtn").setAttribute("aria-expanded", String(!p.hidden));
+});
+$("autoDown").addEventListener("change", (e) => api("/api/settings", {auto_down: e.target.checked}).then(poll, (err) => toast(err.message)));
+$("to").addEventListener("change", (e) => { selected.clear(); api("/api/settings", {to: e.target.value}).then(poll, (err) => toast(err.message)); });
+$("rootIn").addEventListener("keydown", (e) => { if (e.key === "Enter") $("rootAdd").click(); });
+$("q").addEventListener("input", (e) => { query = e.target.value; renderLib(); });
+$("selClear").addEventListener("click", () => { selected.clear(); renderLib(); renderSel(); });
+$("newFolderBtn").addEventListener("click", () => { $("newf").hidden = false; $("nfName").focus(); });
+$("nfCancel").addEventListener("click", () => ($("newf").hidden = true));
+$("nfName").addEventListener("keydown", (e) => { if (e.key === "Enter") $("nfMake").click(); });
+$("nfMake").addEventListener("click", async () => {
+  const name = $("nfName").value.trim();
+  if (!name) return;
+  try { await api("/api/mkdir", {root: Number($("nfRoot").value || 0), name}); $("nfName").value = ""; $("newf").hidden = true; poll(); }
+  catch (err) { toast(err.message); }
+});
+
+// ------------------------------------------------------------------ drag: videos and folders to the board
+const DUB = "application/x-dub-ids", QUEUE = "application/x-dub-queue";
+document.addEventListener("dragstart", (e) => {
+  const c = e.target.closest?.("[data-card], [data-dragfolder], [data-qid]");
+  if (!c) return;
+  let ids = [];
+  if (c.dataset.qid) {
+    e.dataTransfer.setData(QUEUE, c.dataset.qid);
+    e.dataTransfer.effectAllowed = "move";
+    dragging = true;
+    return;
+  }
+  if (c.dataset.card) ids = selected.has(c.dataset.card) ? [...selected] : [c.dataset.card];
+  else ids = S.videos.filter((v) => keyOf(v.root, v.folder) === c.dataset.dragfolder && SELECTABLE.has(v.status)).map((v) => v.id);
+  if (!ids.length) { e.preventDefault(); return; }
+  e.dataTransfer.setData(DUB, JSON.stringify(ids));
+  e.dataTransfer.effectAllowed = "copy";
+  const img = $("dragimg");
+  img.textContent = t("nVideos", {n: ids.length});
+  e.dataTransfer.setDragImage(img, 12, 12);
+  dragging = true;
+  document.body.classList.add("dnd-cards");
+  ids.forEach((id) => document.querySelector(`[data-card="${id}"]`)?.classList.add("ghosted"));
+});
+// Called by each drop as well as by dragend: a drop redraws the list, and dragend then fires
+// on the dragged element that is no longer in the page, so it never reaches this listener.
+function endDrag() {
+  dragging = false;
+  document.body.classList.remove("dnd-cards");
+  document.querySelectorAll(".ghosted").forEach((x) => x.classList.remove("ghosted"));
+  document.querySelectorAll(".above, .below").forEach((x) => x.classList.remove("above", "below"));
+  $("drop").classList.remove("over");
+}
+document.addEventListener("dragend", () => { endDrag(); render(); });
+const drop = $("drop");
+drop.addEventListener("dragover", (e) => {
+  if (!e.dataTransfer.types.includes(DUB)) return;
+  e.preventDefault(); e.dataTransfer.dropEffect = "copy"; drop.classList.add("over");
+});
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", (e) => {
+  if (!e.dataTransfer.types.includes(DUB)) return;
+  e.preventDefault();
+  endDrag();
+  ask(JSON.parse(e.dataTransfer.getData(DUB) || "[]"));
+});
+
+// the queue: drag a line above or below another
+$("queueBox").addEventListener("dragover", (e) => {
+  const li = e.target.closest("[data-qid]");
+  if (!li || !e.dataTransfer.types.includes(QUEUE)) return;
+  e.preventDefault();
+  const r = li.getBoundingClientRect(), below = e.clientY > r.top + r.height / 2;
+  document.querySelectorAll(".above, .below").forEach((x) => x.classList.remove("above", "below"));
+  li.classList.add(below ? "below" : "above");
+});
+$("queueBox").addEventListener("drop", async (e) => {
+  const li = e.target.closest("[data-qid]");
+  if (!li || !e.dataTransfer.types.includes(QUEUE)) return;
+  e.preventDefault();
+  const moved = e.dataTransfer.getData(QUEUE), below = li.classList.contains("below");
+  const ids = S.queue.map((q) => q.id).filter((i) => i !== moved);
+  let at = ids.indexOf(li.dataset.qid);
+  if (at < 0) at = ids.length; else if (below) at += 1;
+  ids.splice(at, 0, moved);
+  endDrag();
+  try { await api("/api/queue_order", {ids}); } catch (err) { toast(err.message); }
+  poll();
+});
+
+// ------------------------------------------------------------------ drag: files from Explorer into a folder
+const VIDEO_EXT = /\.(mp4|mkv|mov|webm|avi|m4v|flv|ts)$/i;
+let fileDepth = 0;
+const hasFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+window.addEventListener("dragenter", (e) => {
+  if (!hasFiles(e) || !S || !S.roots.length) return;
+  if (fileDepth++ === 0) showTargets();
+});
+window.addEventListener("dragleave", (e) => {
+  if (!hasFiles(e)) return;
+  if (--fileDepth <= 0) { fileDepth = 0; $("filesOv").hidden = true; }
+});
+window.addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });  // else the browser opens the file
+window.addEventListener("drop", (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault(); fileDepth = 0; $("filesOv").hidden = true;
+  const tile = e.target.closest?.("[data-target]");
+  if (tile) copyFiles([...e.dataTransfer.files], S.folders[Number(tile.dataset.target)]);
+});
+function showTargets() {
+  put("targets", S.folders.map((f, i) => `<div class="target" data-target="${i}"><b>${esc(folderTitle(f))}</b>
+    <small>${f.folder ? esc(rootName(f.root)) : t("topFolder")} · ${t("nVideos", {n: f.videos})}</small></div>`).join(""));
+  $("filesOv").hidden = false;
+}
+$("targets").addEventListener("dragover", (e) => {
+  const tile = e.target.closest("[data-target]");
+  document.querySelectorAll(".target.over").forEach((x) => x !== tile && x.classList.remove("over"));
+  if (tile) { tile.classList.add("over"); e.dataTransfer.dropEffect = "copy"; }
+});
+async function copyFiles(files, folder) {
+  const vids = files.filter((f) => VIDEO_EXT.test(f.name));
+  if (files.length > vids.length) toast(t("notVideo", {n: files.length - vids.length}));
+  let n = 0;
+  for (const f of vids) {
+    const row = document.createElement("div");
+    row.className = "up";
+    row.innerHTML = `<div class="n">${t("copying")} ${esc(f.name)}</div><div class="bar"><i></i></div>`;
+    $("ups").appendChild(row);
+    try {
+      await upload(f, folder, (p) => (row.querySelector("i").style.width = (p * 100).toFixed(0) + "%"));
+      row.remove(); n++;
+      poll();
+    } catch (err) {
+      row.classList.add("bad"); row.querySelector(".n").textContent = f.name + ": " + err.message;
+      setTimeout(() => row.remove(), 8000);
+    }
+  }
+  if (n) toast(t("copied", {n}));
+}
+function upload(file, folder, progress) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    const q = new URLSearchParams({root: folder.root_index, folder: folder.folder, name: file.name});
+    x.open("POST", "/api/upload?" + q);
+    x.setRequestHeader("Content-Type", "application/octet-stream");
+    x.upload.onprogress = (e) => e.lengthComputable && progress(e.loaded / e.total);
+    x.onload = () => {
+      let j = {}; try { j = JSON.parse(x.responseText); } catch (e) {}
+      x.status === 200 ? resolve(j) : reject(new Error(j.error || x.statusText));
+    };
+    x.onerror = () => reject(new Error("network"));
+    x.send(file);
+  });
+}
+
+// ------------------------------------------------------------------ the player and the pod
+function openPlayer(id, which) {
+  const v = S.videos.find((x) => x.id === id);
+  if (!v) return;
+  player = {id, which: v.status === "done" ? which : "orig"};
+  $("pTitle").textContent = v.name;
+  $("pSeg").hidden = v.status !== "done";
+  $("player").hidden = false;
+  loadVideo(0);
+}
+function loadVideo(at) {
+  const v = S.videos.find((x) => x.id === player.id), el = $("vid");
+  el.innerHTML = "";
+  el.src = `/media/${player.id}?v=${player.which}`;
+  if (player.which === "dub" && v.has_subs) {
+    const tr = document.createElement("track");
+    tr.kind = "subtitles"; tr.srclang = S.to; tr.label = langName(S.to); tr.default = true;
+    tr.src = `/subs/${player.id}.vtt?lang=${S.to}`;
+    el.appendChild(tr);
+  }
+  $("pDub").setAttribute("aria-pressed", String(player.which === "dub"));
+  $("pOrig").setAttribute("aria-pressed", String(player.which === "orig"));
+  el.addEventListener("loadedmetadata", () => { if (at) el.currentTime = at; el.play().catch(() => {}); }, {once: true});
+}
+function closePlayer() { const el = $("vid"); el.pause(); el.removeAttribute("src"); el.load(); $("player").hidden = true; }
+$("pDub").addEventListener("click", () => { player.which = "dub"; loadVideo($("vid").currentTime); });
+$("pOrig").addEventListener("click", () => { player.which = "orig"; loadVideo($("vid").currentTime); });
+$("pOpen").addEventListener("click", () => api("/api/open", {id: player.id, v: player.which}).catch((e) => toast(e.message)));
+$("pShow").addEventListener("click", () => api("/api/show", {id: player.id, v: player.which}).catch((e) => toast(e.message)));
+$("pClose").addEventListener("click", closePlayer);
+$("player").addEventListener("click", (e) => { if (e.target === $("player")) closePlayer(); });
+$("confirm").addEventListener("click", (e) => { if (e.target === $("confirm")) $("confirm").hidden = true; });
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (!$("player").hidden) closePlayer();
+  $("confirm").hidden = true; $("filesOv").hidden = true;
+});
+$("podBtn").addEventListener("click", async () => {
+  $("podPanel").hidden = false; $("podText").textContent = t("podLoading");
+  try { $("podText").textContent = (await api("/api/pod", {action: "status"})).status || "—"; }
+  catch (err) { $("podText").textContent = err.message; }
+});
+$("podClose").addEventListener("click", () => ($("podPanel").hidden = true));
+$("podDown").addEventListener("click", async () => {
+  try { await api("/api/pod", {action: "down"}); $("podPanel").hidden = true; poll(); }
+  catch (err) { toast(err.message); }
+});
+
+poll();
+</script>
+</body>
+</html>

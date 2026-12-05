@@ -67,6 +67,28 @@ listen), `find_lines` and `lesson_add` (a reviewer's corrections), `pod_down`, `
 ChatGPT can only reach MCP servers on the internet (no local stdio): it would need this server
 behind HTTPS with authentication (it can rent GPUs on your account), so it is not offered.
 
+## The dubbing library page (`dub ui`)
+
+`uv run dub ui` opens http://127.0.0.1:8767/, a page on this computer for the videos you keep
+in folders (each subfolder, a series say, is a group):
+
+- every video with a thumbnail and its length, marked *not dubbed*, *queued*, *dubbing* (with
+  the step it is at, of 7), *done* (watch the dub with its subtitles, or the original, from the
+  same point) or *failed* / *stopped*;
+- drag videos, or a whole folder, onto **Dub** (or tick them and use the button): the page shows
+  the estimated time and price and starts on your yes;
+- the queue runs two videos per `dub run` (two on one pod took 323 s against 379 s one after
+  the other), only when no other dub is alive, and stops the pod when it is empty (`dub down`,
+  then the day's spend); drag the queue's lines to reorder it;
+- drag video files from Explorer onto the page to copy them into one of the folders; make new
+  folders from the page.
+
+It stays light: one HTML file without libraries, the Python standard library's HTTP server,
+thumbnails made once with ffmpeg. Measured on the owner's laptop: 57-60 MB of memory, 0.08% of
+one core with no page open and 1% with a page polling every 3 s (21 ms a call); a hidden page
+polls every 20 s. Keep its window open while the queue runs (a dub already started finishes
+without it). `uv run dub ui --shortcut` puts a desktop icon that opens it.
+
 ## Quick start (laptop, no GPU, no cost)
 
 Requirements: [uv](https://docs.astral.sh/uv/), [ffmpeg](https://ffmpeg.org/) on `PATH`, Git.
@@ -163,6 +185,7 @@ Speech is still faked, but the context pass (summary, glossary, cast sheet) and 
 | `dub demo` | Build a 1-minute test interview video and its transcript |
 | `dub run VIDEO --to LANG[,LANG...] [--fake] [--use OP=PROVIDER] [--param PROVIDER.KEY=VALUE] [--profile draft\|final] [--speakers N] [--subs-only] [--confirm-cast]` | Dub one video, into one or several languages (the analysis runs once); `--confirm-cast` stops at the cast sheet to correct it |
 | `dub get [URL ...] [--download-dir DIR] [--cookies-from-browser B] [--cookies FILE]` | Download videos from links; without a link, open a local page to paste them. `dub run URL` and `dub review URL` download first |
+| `dub ui [--folder DIR] [--port N] [--shortcut]` | The dubbing library page: your video folders, what is dubbed, drag videos to dub them (a queue, two at a time, the pod stopped after) |
 | `dub up` / `dub down` / `dub status` | Rent, terminate and inspect the GPU pod |
 | `dub review VIDEO --to LANG [--remote]` | Review page: listen, fix lines, render, export |
 | `dub edit VIDEO --to LANG ACTION ...` | Record an edit from the terminal (text, regen, speaker, nudge, split, merge, lock, undo, cast) |
@@ -191,6 +214,7 @@ src/dub/runner.py   one run of one video, local or remote (shared by dub run and
 src/dub/edits.py    the human edit store (append-only JSONL on the laptop)
 src/dub/review/     the review page (local web app)
 src/dub/fetch/      dub get: videos from links (yt-dlp) and its local page
+src/dub/ui/         dub ui: the library page (folders, queue, drag and drop)
 src/dub/bench/      measuring a job: segmentation F1 against a reference, speed and GPU use
 experiments/        the measurements behind the defaults (E1, E3, E4, E6-E10, subtitle layout)
 pod/                pod bootstrap script and per-env requirement files

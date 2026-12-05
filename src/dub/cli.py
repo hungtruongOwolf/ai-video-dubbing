@@ -245,6 +245,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _common(xp)
 
+    ui = sub.add_parser(
+        "ui",
+        help="a page on this computer: your video folders, what is dubbed, send the rest",
+        description="Opens http://127.0.0.1:8767/: the videos of the folders you add, each "
+        "marked dubbed / queued / being dubbed / failed; tick videos and send them to be dubbed "
+        "on the pod (two at a time). Keep the window open while the queue runs; when it is "
+        "empty the pod is stopped. --shortcut puts an icon on the desktop that opens it.",
+    )
+    ui.add_argument("--port", type=int, default=8767)
+    ui.add_argument("--no-browser", action="store_true", help="do not open the page")
+    ui.add_argument("--folder", action="append", default=[], metavar="DIR",
+                    help="add a video folder (repeatable; the page can add them too)")  # fmt: skip
+    ui.add_argument("--shortcut", action="store_true", help="make a desktop shortcut and exit")
+
     bl = sub.add_parser("billing", help="what the Runpod account spent, per day")
     bl.add_argument("--days", type=int, default=1)
 
@@ -753,6 +767,15 @@ def cmd_mcp(a) -> int:
     return 0
 
 
+def cmd_ui(a) -> int:
+    from dub.ui import server
+
+    if a.shortcut:
+        print(f"made {server.make_shortcut()}")
+        return 0
+    return server.serve(port=a.port, open_browser=not a.no_browser, roots=a.folder)
+
+
 def cmd_billing(a) -> int:
     from dub import remote
 
@@ -1020,6 +1043,7 @@ def main(argv: list[str] | None = None) -> int:
         "exp": cmd_exp,
         "billing": cmd_billing,
         "mcp": cmd_mcp,
+        "ui": cmd_ui,
         "setup": cmd_setup,
         "demo": cmd_demo,
         "doctor": cmd_doctor,
