@@ -235,6 +235,45 @@
   .dragimg { position: fixed; top: -100px; left: -100px; background: var(--accent); color: var(--accent-ink);
              padding: 6px 12px; border-radius: 999px; font-weight: 650; font-size: 13px; }
   .foot { color: var(--muted); font-size: 12px; margin-top: 28px; }
+
+  /* checks before posting */
+  .ck { justify-self: start; font-size: 12px; padding: 3px 10px; border-radius: 999px;
+        background: var(--chip); border-color: transparent; margin-top: 2px; }
+  .ck-ok { color: var(--ok); } .ck-fix { color: var(--bad); } .ck-partial { color: var(--warn); }
+  .dlg.wide { width: min(1060px, 100%); }
+  .ckhead { display: flex; gap: 10px; align-items: flex-start; }
+  .ckhead h2 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .verdict { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
+  .verdict.v-ok { color: var(--ok); } .verdict.v-fix { color: var(--bad); }
+  .verdict.v-partial, .verdict.v-none { color: var(--warn); }
+  .dlg h3 { font-size: 11.5px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted);
+            margin: 18px 0 8px; font-weight: 650; }
+  .qrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
+  .qrow .l { min-width: 170px; color: var(--muted); font-size: 13px; }
+  .opts { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+  .opts button { padding: 4px 10px; font-size: 13px; border-radius: 999px; }
+  .opts button[aria-pressed=true] { background: var(--accent); color: var(--accent-ink);
+                                    border-color: var(--accent); }
+  .ckgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+  .pcard { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; min-width: 0; }
+  .pcard.off { opacity: .45; }
+  .phead { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
+  .phead b { flex: 1; font-size: 15px; }
+  .phead a { font-size: 12.5px; color: var(--accent); }
+  .field { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 4px 0; }
+  .field .l { min-width: 82px; font-size: 13px; }
+  .field select { padding: 4px 8px; }
+  .got { font-size: 12px; color: var(--muted); margin: 0 0 6px; overflow-wrap: anywhere; }
+  .rule { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 1px 8px; padding: 7px 0;
+          border-top: 1px solid var(--line); }
+  .rule .i { font-weight: 700; text-align: center; }
+  .rule .t { font-size: 13px; font-weight: 600; }
+  .rule .w, .rule .src { grid-column: 2; font-size: 12.5px; color: var(--muted); }
+  .rule .src a { color: var(--muted); }
+  .st-block { color: var(--bad); } .st-todo, .st-reduced { color: var(--warn); }
+  .st-ok { color: var(--ok); } .st-unknown, .st-na { color: var(--muted); }
+  .rule.st-na-row { opacity: .6; }
+  .ckwarn { color: var(--warn); font-size: 13px; margin: 8px 0 0; }
 </style>
 </head>
 <body>
@@ -331,6 +370,19 @@
     <h2 data-t="filesTitle"></h2>
     <p class="hint" data-t="filesHint"></p>
     <div class="targets" id="targets"></div>
+  </div>
+</div>
+
+<div class="ov" id="checkOv" hidden>
+  <div class="dlg wide" role="dialog" aria-modal="true" aria-labelledby="ckTitle">
+    <div class="ckhead"><h2 id="ckTitle"></h2><button class="ghost" id="ckClose" data-t="close"></button></div>
+    <p class="verdict" id="ckVerdict"></p>
+    <p class="hint" id="ckMissing"></p>
+    <div class="acts" id="ckActs"></div>
+    <h3 id="ckQTitle"></h3>
+    <div id="ckQuestions"></div>
+    <h3 id="ckPTitle"></h3>
+    <div class="ckgrid" id="ckPlatforms"></div>
   </div>
 </div>
 
@@ -531,7 +583,9 @@ function card(v) {
     <div class="body">
       <div class="name" title="${esc(v.path)}">${esc(v.name)}</div>
       <div class="meta num">${v.size_mb} MB · ${esc(date)}</div>
-      ${extra}${acts}
+      ${extra}
+      <button class="ck ck-${v.check.verdict}" data-check="${v.id}" draggable="false">${esc(ckLabel(v.check))}</button>
+      ${acts}
     </div>
   </article>`;
 }
@@ -676,10 +730,12 @@ function ask(ids) {
   selected.clear(); vs.forEach((v) => selected.add(v.id)); render();
   const e = estimate(vs);
   $("cTitle").textContent = t("confirmTitle", {n: vs.length, lang: langName(S.to)});
-  put("cList", vs.map((v) => `<li><span class="n">${esc(v.name)}</span><span class="d num">${dur(v.duration_s)}</span></li>`).join(""));
+  put("cList", vs.map((v) => `<li><span class="n">${esc(v.name)}</span><span class="ck ck-${v.check.verdict}">${esc(ckLabel(v.check))}</span><span class="d num">${dur(v.duration_s)}</span></li>`).join(""));
   $("cCost").textContent = t("confirmCost", {a: S.estimate.per_h[0].toFixed(2), b: S.estimate.per_h[1].toFixed(2), m: e.minutes, lo: e.lo, hi: e.hi});
   $("cHow").textContent = [t("confirmHow", {b: S.batch}), S.auto_down ? t("confirmDown") : t("confirmNoDown"),
-    skipped ? t("confirmSkip", {k: skipped}) : ""].filter(Boolean).join(" ");
+    skipped ? t("confirmSkip", {k: skipped}) : "",
+    vs.some((v) => v.check.verdict !== "ok") ? ck_t("notDone", {n: vs.filter((v) => v.check.verdict !== "ok").length}) : "",
+  ].filter(Boolean).join(" ");
   $("confirm").hidden = false; $("cYes").focus();
 }
 $("selGo").addEventListener("click", () => ask([...selected]));
@@ -935,6 +991,189 @@ $("podDown").addEventListener("click", async () => {
   try { await api("/api/pod", {action: "down"}); $("podPanel").hidden = true; poll(); }
   catch (err) { toast(err.message); }
 });
+
+// ------------------------------------------------------------------ checks before posting
+const CKS = {
+  vi: {
+    none: "Kiểm tra trước khi đăng", partial: "Kiểm dở · còn {n} mục", fix: "Phải xử lý {n} mục",
+    ok: "Kiểm tra: ổn", okTodo: "Kiểm tra: ổn · {n} việc khi đăng",
+    vNone: "Chưa kiểm tra", vPartial: "Kiểm dở: còn {n} mục chưa có kết quả", vFix: "Phải xử lý {n} mục trước khi đăng",
+    vOk: "Ổn trên các nền tảng đã chọn", vOkTodo: "Ổn trên các nền tảng đã chọn · {n} việc phải làm khi đăng",
+    missing: "Còn thiếu kết quả kiểm tra của nền tảng: {list}",
+    questions: "Thông tin đăng (dùng chung cho cả thư mục)", platformsTitle: "Kết quả theo nền tảng",
+    postOn: "Đăng lên", file: "File đã đem kiểm", orig: "Bản gốc", dub: "Bản lồng",
+    showOrig: "Mở thư mục bản gốc", showDub: "Mở thư mục bản lồng", copyAsk: "Chép lệnh nhờ Claude kiểm tra",
+    copied: "Đã chép. Dán vào Claude (Claude Code hoặc Claude Desktop có Claude in Chrome).",
+    askText: "Kiểm tra bản quyền trước khi đăng cho video \"{path}\" bằng tài khoản phụ trên {plats} (skill publish-check), đọc kết quả công cụ kiểm tra của từng nền tảng rồi ghi lại bằng dub check.",
+    openTool: "Mở công cụ ↗", notChecked: "— chưa kiểm —", common: "Chung cho mọi nền tảng",
+    gotAt: "ghi {when}", by: "bởi {who}", from: "kiểm {file}", source: "nguồn", checkedOn: "xác nhận {d}",
+    notDone: "{n} video chưa kiểm xong hoặc có mục phải xử lý.",
+    st: {block: "Phải xử lý", todo: "Làm khi đăng", reduced: "Giảm tiền / đề xuất", unknown: "Chưa kiểm", ok: "Ổn", na: "Không áp dụng"},
+    fields: {copyright: "Bản quyền", ads: "Quảng cáo", music: "Nhạc", fyf: "For You"},
+    values: {clean: "Không vấn đề", claim_monetized: "Có claim (chủ quyền thu tiền)", claim_blocked_some: "Có claim (chặn vài nước)",
+             claim_blocked_all: "Có claim (chặn toàn cầu)", limited: "Hạn chế quảng cáo", match: "Có trùng khớp",
+             muted: "Bị tắt tiếng", removed: "Bị gỡ", issue: "Có vấn đề", not_eligible: "Không lên For You"},
+    q: {voices: "Giọng trong video", footage: "Hình và clip", music: "Nhạc nền", promotional: "Tài trợ / link sản phẩm",
+        tiktok_account: "Tài khoản TikTok", youtube_format: "Dạng đăng YouTube"},
+    a: {own: "Của tôi", others: "Của người khác", licensed: "Có giấy phép", none_or_own: "Không có / của tôi",
+        free_library: "Thư viện miễn phí", unknown: "Không rõ", no: "Không", yes: "Có", personal: "Cá nhân",
+        business: "Doanh nghiệp", long: "Video dài", short: "Shorts"},
+  },
+  en: {
+    none: "Check before posting", partial: "Partly checked · {n} open", fix: "{n} to fix",
+    ok: "Checked: ok", okTodo: "Checked: ok · {n} to do when posting",
+    vNone: "Not checked", vPartial: "Partly checked: {n} items without a result", vFix: "{n} items to fix before posting",
+    vOk: "OK on the chosen platforms", vOkTodo: "OK on the chosen platforms · {n} things to do when posting",
+    missing: "Platform checks still missing: {list}",
+    questions: "About the video (shared by the whole folder)", platformsTitle: "Per platform",
+    postOn: "Post on", file: "File that was checked", orig: "Original", dub: "Dub",
+    showOrig: "Show the original", showDub: "Show the dub", copyAsk: "Copy a request for Claude",
+    copied: "Copied. Paste it to Claude (Claude Code or Claude Desktop with Claude in Chrome).",
+    askText: "Check \"{path}\" before posting with the secondary accounts on {plats} (skill publish-check): read each platform's own check and record it with dub check.",
+    openTool: "Open the tool ↗", notChecked: "— not checked —", common: "All platforms",
+    gotAt: "recorded {when}", by: "by {who}", from: "checked the {file}", source: "source", checkedOn: "confirmed {d}",
+    notDone: "{n} videos are not fully checked or have something to fix.",
+    st: {block: "Fix", todo: "Do when posting", reduced: "Fewer ads / reach", unknown: "Not checked", ok: "OK", na: "Does not apply"},
+    fields: {copyright: "Copyright", ads: "Ads", music: "Music", fyf: "For You"},
+    values: {clean: "No issues", claim_monetized: "Claim (owner monetizes)", claim_blocked_some: "Claim (blocked in some countries)",
+             claim_blocked_all: "Claim (blocked worldwide)", limited: "Limited ads", match: "Match found",
+             muted: "Muted", removed: "Removed", issue: "Issue", not_eligible: "Not eligible for For You"},
+    q: {voices: "Voices in the video", footage: "Picture and clips", music: "Background music", promotional: "Sponsor / product links",
+        tiktok_account: "TikTok account", youtube_format: "YouTube format"},
+    a: {own: "Mine", others: "Someone else's", licensed: "Licensed", none_or_own: "None / mine",
+        free_library: "Free library", unknown: "Unknown", no: "No", yes: "Yes", personal: "Personal",
+        business: "Business", long: "Long video", short: "Shorts"},
+  },
+};
+const CK = CKS[L];
+const ICON = {block: "✗", todo: "!", reduced: "~", unknown: "?", ok: "✓", na: "–"};
+function ck_t(key, vars) {
+  let s = CK[key] ?? key;
+  for (const [k, v] of Object.entries(vars || {})) s = s.split("{" + k + "}").join(v);
+  return s;
+}
+function ckLabel(c) {
+  if (!c) return CK.none;
+  if (c.verdict === "fix") return ck_t("fix", {n: c.block});
+  if (c.verdict === "partial") return ck_t("partial", {n: c.unknown});
+  if (c.verdict === "ok") return c.todo ? ck_t("okTodo", {n: c.todo}) : CK.ok;
+  return CK.none;
+}
+let ck = {id: null, data: null, file: "orig"};
+async function openCheck(id) {
+  ck = {id, data: null, file: ck.id === id ? ck.file : "orig"};
+  await loadCheck();
+  $("checkOv").hidden = false;
+}
+async function loadCheck() {
+  const r = await fetch(`/api/check/${ck.id}`, {cache: "no-store"});
+  if (!r.ok) { toast((await r.json().catch(() => ({}))).error || r.statusText); return; }
+  ck.data = await r.json();
+  renderCheck();
+}
+function renderCheck() {
+  const {video: v, report: rep, options: o} = ck.data;
+  const c = rep.count;
+  $("ckTitle").textContent = v.name;
+  const vt = {none: CK.vNone, partial: ck_t("vPartial", {n: c.unknown}), fix: ck_t("vFix", {n: c.block}),
+              ok: c.todo ? ck_t("vOkTodo", {n: c.todo}) : CK.vOk}[rep.verdict];
+  $("ckVerdict").textContent = vt;
+  $("ckVerdict").className = "verdict v-" + rep.verdict;
+  $("ckMissing").textContent = rep.missing_tools.length ? ck_t("missing", {list: rep.missing_tools.join(", ")}) : "";
+  $("ckActs").innerHTML = `<button data-show="${v.id}" data-which="orig">${CK.showOrig}</button>` +
+    (v.output ? `<button data-show="${v.id}" data-which="dub">${CK.showDub}</button>` : "") +
+    `<button class="primary" id="ckCopy">${CK.copyAsk}</button>`;
+  // the questions, answered for the folder
+  const ans = rep.answers || {};
+  const chosen = rep.platforms;
+  let q = `<div class="qrow"><span class="l">${CK.postOn}</span><span class="opts">` +
+    Object.entries(o.platforms).map(([p, m]) => `<button data-plat="${p}" aria-pressed="${chosen.includes(p)}">${esc(m.name)}</button>`).join("") + "</span></div>";
+  for (const [key, vals] of Object.entries(o.questions)) {
+    q += `<div class="qrow"><span class="l">${esc(CK.q[key] || key)}</span><span class="opts">` +
+      vals.map((val) => `<button data-q="${key}" data-v="${val}" aria-pressed="${ans[key] === val}">${esc(CK.a[val] || val)}</button>`).join("") +
+      "</span></div>";
+  }
+  q += `<div class="qrow"><span class="l">${CK.file}</span><span class="opts">` +
+    ["orig", "dub"].map((f) => `<button data-file="${f}" aria-pressed="${ck.file === f}"${f === "dub" && !v.output ? " disabled" : ""}>${CK[f]}</button>`).join("") +
+    "</span></div>";
+  $("ckQTitle").textContent = CK.questions;
+  $("ckQuestions").innerHTML = q;
+  // one card per platform, then the rules for all of them
+  $("ckPTitle").textContent = CK.platformsTitle;
+  const worst = (items) => ["block", "todo", "reduced", "unknown", "ok", "na"].find((s) => items.some((i) => i.status === s)) || "na";
+  const rules = (items) => items.map((i) => `<div class="rule st-${i.status}${i.status === "na" ? " st-na-row" : ""}">
+      <span class="i st-${i.status}" title="${esc(CK.st[i.status])}">${ICON[i.status]}</span>
+      <span class="t">${esc(L === "vi" ? i.title_vi : i.title)}</span>
+      <span class="w">${esc(CK.st[i.status])} · ${esc(i.why)}</span>
+      <span class="src"><a href="${esc(i.source)}" target="_blank" rel="noopener">${CK.source}</a> · ${ck_t("checkedOn", {d: esc(i.checked)})}</span></div>`).join("");
+  let html = "";
+  for (const [p, m] of Object.entries(o.platforms)) {
+    const on = chosen.includes(p);
+    const items = rep.items.filter((i) => i.platform === p);
+    let fields = "";
+    for (const [field, vals] of Object.entries(o.results[p] || {})) {
+      const got = rep.results[`${p}.${field}`];
+      fields += `<div class="field"><span class="l">${esc(CK.fields[field] || field)}</span>
+        <select data-res="${p}.${field}"${on ? "" : " disabled"}><option value="">${CK.notChecked}</option>` +
+        vals.map((val) => `<option value="${val}"${got && got.value === val ? " selected" : ""}>${esc(CK.values[val] || val)}</option>`).join("") +
+        "</select></div>";
+      if (got) {
+        const bits = [ck_t("gotAt", {when: new Date(got.at * 1000).toLocaleString(L)})];
+        if (got.account) bits.push(ck_t("by", {who: got.account}));
+        if (got.file) bits.push(ck_t("from", {file: CK[got.file] || got.file}));
+        fields += `<p class="got">${esc(bits.join(" · "))}${got.evidence ? ` · “${esc(got.evidence)}”` : ""}</p>`;
+      }
+    }
+    const w = on ? worst(items) : "na";
+    html += `<div class="pcard${on ? "" : " off"}"><div class="phead"><b>${esc(m.name)}</b>
+      <span class="st-${w}">${ICON[w]} ${esc(CK.st[w])}</span>
+      <a href="${esc(m.check_url)}" target="_blank" rel="noopener">${CK.openTool}</a></div>${fields}${on ? rules(items) : ""}</div>`;
+  }
+  const common = rep.items.filter((i) => i.platform === "all");
+  html += `<div class="pcard"><div class="phead"><b>${CK.common}</b><span class="st-${worst(common)}">${ICON[worst(common)]} ${esc(CK.st[worst(common)])}</span></div>${rules(common)}</div>`;
+  $("ckPlatforms").innerHTML = html;
+}
+$("checkOv").addEventListener("click", async (e) => {
+  if (e.target === $("checkOv")) { $("checkOv").hidden = true; return; }
+  const b = e.target.closest("button");
+  if (!b || !ck.data) return;
+  const d = b.dataset;
+  try {
+    if (d.q) {
+      const now = (ck.data.report.answers || {})[d.q];
+      await api("/api/check/answer", {id: ck.id, answers: {[d.q]: now === d.v ? null : d.v}});
+    } else if (d.plat) {
+      const set = new Set(ck.data.report.platforms);
+      set.has(d.plat) ? set.delete(d.plat) : set.add(d.plat);
+      if (!set.size) return;
+      await api("/api/check/answer", {id: ck.id, answers: {platforms: Object.keys(ck.data.options.platforms).filter((p) => set.has(p))}});
+    } else if (d.file) {
+      ck.file = d.file; renderCheck(); return;
+    } else if (b.id === "ckCopy") {
+      const plats = ck.data.report.platforms.map((p) => ck.data.options.platforms[p].name).join(", ");
+      const text = ck_t("askText", {path: ck.data.video.path, plats});
+      try { await navigator.clipboard.writeText(text); toast(CK.copied); }
+      catch (err) { toast(text); }  // no clipboard: the text is shown to copy by hand
+      return;
+    } else return;
+    await loadCheck(); poll();
+  } catch (err) { toast(err.message); }
+});
+$("checkOv").addEventListener("change", async (e) => {
+  const s = e.target.closest("select[data-res]");
+  if (!s) return;
+  const [platform, field] = s.dataset.res.split(".");
+  try {
+    await api("/api/check/result", {id: ck.id, platform, field, value: s.value || null, file: ck.file});
+    await loadCheck(); poll();
+  } catch (err) { toast(err.message); }
+});
+$("ckClose").addEventListener("click", () => ($("checkOv").hidden = true));
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-check]");
+  if (b) openCheck(b.dataset.check);
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("checkOv").hidden = true; });
 
 poll();
 </script>

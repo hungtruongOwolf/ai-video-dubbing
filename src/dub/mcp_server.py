@@ -191,6 +191,39 @@ def build() -> Any:
             args += ["--scene", scene]
         return cli(*args, timeout=60)[1]
 
+    @server.tool(annotations=read)
+    def check_report(video: str) -> str:
+        """The checklist before posting a video (configs/publish_checks.yaml): each rule's
+        outcome per platform, what the platforms' own checks said so far, the verdict."""
+        return cli("check", video, timeout=60)[1]
+
+    @server.tool(annotations=ToolAnnotations(destructive_hint=False, idempotent_hint=True))
+    def check_record(video: str, platform: str, field: str, value: str, file: str = "orig",
+                     account: str | None = None, evidence: str | None = None) -> str:  # fmt: skip
+        """Record what a platform's own check said about a video, read on a secondary
+        account: youtube.copyright (clean, claim_monetized, claim_blocked_some,
+        claim_blocked_all), youtube.ads (clean, limited), facebook.copyright (clean, match),
+        instagram.copyright (clean, match, muted, removed), tiktok.music (clean, issue),
+        tiktok.fyf (clean, not_eligible). file: orig or dub; evidence: the platform's words.
+        Record only what the platform showed."""
+        args = ["check", video, "--set", f"{platform}.{field}={value}", "--file", file]
+        if account:
+            args += ["--account", account]
+        if evidence:
+            args += ["--evidence", evidence]
+        return cli(*args, timeout=60)[1]
+
+    @server.tool(annotations=ToolAnnotations(destructive_hint=False, idempotent_hint=True))
+    def check_answer(video: str, answers: dict) -> str:
+        """Record the uploader's answers for the video's folder: voices (own, others), footage
+        (own, licensed, others), music (none_or_own, licensed, free_library, unknown),
+        promotional (no, yes), tiktok_account (personal, business), youtube_format (long,
+        short). Only answers the user gave."""
+        args = ["check", video]
+        for k, v in answers.items():
+            args += ["--answer", f"{k}={v}"]
+        return cli(*args, timeout=60)[1]
+
     @server.tool(annotations=ToolAnnotations(destructive_hint=True, idempotent_hint=True))
     def pod_down() -> str:
         """Terminate the GPU pod (the network volume and its cache stay) and report today's

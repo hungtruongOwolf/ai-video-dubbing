@@ -279,3 +279,26 @@ def test_the_queue_can_be_reordered(page, tree):
     code, _, _ = req(page.port, "POST", "/api/queue_order", {"ids": [ids[2], ids[0]]})
     assert code == 200
     assert [Path(q["video"]).name for q in lib.queue] == ["c.mp4", "a.mp4", "b.mp4"]
+
+
+def test_the_check_panel_records_answers_and_results(page):
+    ep1 = next(v for v in page.lib.videos(0) if v.name == "ep1.mp4")
+    code, body, _ = req(page.port, "GET", f"/api/check/{ep1.id}")
+    detail = json.loads(body)
+    assert code == 200 and detail["report"]["verdict"] == "none"
+    assert "youtube" in detail["options"]["platforms"] and detail["video"]["output"]
+    ok = req(page.port, "POST", "/api/check/answer", {"id": ep1.id, "answers": {"voices": "own"}})
+    assert ok[0] == 200
+    res = {"id": ep1.id, "platform": "youtube", "field": "copyright", "value": "clean",
+           "file": "dub"}  # fmt: skip
+    assert req(page.port, "POST", "/api/check/result", res)[0] == 200
+    bad = {**res, "value": "great"}
+    assert req(page.port, "POST", "/api/check/result", bad)[0] == 400
+    s = json.loads(req(page.port, "GET", "/api/state")[1])
+    row = next(v for v in s["videos"] if v["id"] == ep1.id)
+    assert row["check"]["verdict"] == "partial"
+    got = page.lib.checks.record(ep1.path)["results"]["youtube.copyright"]
+    assert got["value"] == "clean" and got["file"] == "dub" and got["account"] == "page"
+    # the answers belong to the folder: ep2 next to it has them too
+    ep2 = next(v for v in page.lib.videos(0) if v.name == "ep2.mkv")
+    assert page.lib.checks.answers(ep2.path) == {"voices": "own"}

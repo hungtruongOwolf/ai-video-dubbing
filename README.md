@@ -83,6 +83,17 @@ in folders (each subfolder, a series say, is a group):
 - drag video files from Explorer onto the page to copy them into one of the folders; make new
   folders from the page.
 
+**Checks before posting.** Each video has a *Check* panel: the checklist of
+`configs/publish_checks.yaml` (17 rules for YouTube, Facebook, Instagram and TikTok, each with
+its official page and the date it was confirmed), judged from what the platforms' own checks
+said on your secondary accounts (YouTube Studio's Checks, Meta's reel copyright check,
+TikTok's music check...) and a few answers you give once per folder (whose voices, whose
+footage, the music, promotion). Claude reads the platforms' results in your browser (Claude
+in Chrome, skill `publish-check`) and records them with
+`uv run dub check VIDEO --set youtube.copyright=clean --evidence "..."`; you can also pick
+them on the page. A video is *ok* when nothing blocks and every check has a result; the dub
+confirmation shows each video's state.
+
 It stays light: one HTML file without libraries, the Python standard library's HTTP server,
 thumbnails made once with ffmpeg. Measured on the owner's laptop: 57-60 MB of memory, 0.08% of
 one core with no page open and 1% with a page polling every 3 s (21 ms a call); a hidden page
@@ -186,6 +197,7 @@ Speech is still faked, but the context pass (summary, glossary, cast sheet) and 
 | `dub run VIDEO --to LANG[,LANG...] [--fake] [--use OP=PROVIDER] [--param PROVIDER.KEY=VALUE] [--profile draft\|final] [--speakers N] [--subs-only] [--confirm-cast]` | Dub one video, into one or several languages (the analysis runs once); `--confirm-cast` stops at the cast sheet to correct it |
 | `dub get [URL ...] [--download-dir DIR] [--cookies-from-browser B] [--cookies FILE]` | Download videos from links; without a link, open a local page to paste them. `dub run URL` and `dub review URL` download first |
 | `dub ui [--folder DIR] [--port N] [--shortcut]` | The dubbing library page: your video folders, what is dubbed, drag videos to dub them (a queue, two at a time, the pod stopped after) |
+| `dub check VIDEO [--set PLATFORM.FIELD=VALUE] [--answer Q=A] [--json]` | The checklist before posting: record a platform's own check (run on a secondary account) or your answers, print the verdict per rule |
 | `dub up` / `dub down` / `dub status` | Rent, terminate and inspect the GPU pod |
 | `dub review VIDEO --to LANG [--remote]` | Review page: listen, fix lines, render, export |
 | `dub edit VIDEO --to LANG ACTION ...` | Record an edit from the terminal (text, regen, speaker, nudge, split, merge, lock, undo, cast) |
@@ -215,6 +227,7 @@ src/dub/edits.py    the human edit store (append-only JSONL on the laptop)
 src/dub/review/     the review page (local web app)
 src/dub/fetch/      dub get: videos from links (yt-dlp) and its local page
 src/dub/ui/         dub ui: the library page (folders, queue, drag and drop)
+src/dub/checks.py   dub check: the checklist before posting (configs/publish_checks.yaml)
 src/dub/bench/      measuring a job: segmentation F1 against a reference, speed and GPU use
 experiments/        the measurements behind the defaults (E1, E3, E4, E6-E10, subtitle layout)
 pod/                pod bootstrap script and per-env requirement files

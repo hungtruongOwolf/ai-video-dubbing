@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from dub import mcp_server, runs
+from dub import checks, mcp_server, runs
 from dub.ui import library
 from dub.ui.library import Probe, Video
 
@@ -97,6 +97,46 @@ class Library:
         self._videos: list[Video] = []
         self._empty: list[tuple[str, str]] = []
         self._scanned = 0.0
+        self.checks = checks.Store(self.ws)
+        self.check_cfg = checks.load_rules(repo / "configs")
+
+    # ------------------------------------------------------------------ checks before posting
+    def check_report(self, v: Video) -> dict:
+        return checks.report(self.check_cfg, self.checks.answers(v.path),
+                             self.checks.record(v.path), self.probe.duration(v))  # fmt: skip
+
+    def video_row(self, v: Video) -> dict:
+        return {**library.as_dict(v, self.probe), "check": checks.summary(self.check_report(v))}
+
+    def check_detail(self, vid: str) -> dict:
+        v = self.video(vid)
+        if v is None:
+            raise LookupError("no such video")
+        cfg = self.check_cfg
+        return {
+            "video": {"id": v.id, "name": v.name, "path": v.path, "folder": v.folder,
+                      "output": v.output, "status": v.status},
+            "report": self.check_report(v),
+            "options": {k: cfg[k] for k in ("platforms", "results", "questions", "required")},
+        }  # fmt: skip
+
+    def check_answer(self, vid: str, answers: dict) -> None:
+        v = self.video(vid)
+        if v is None:
+            raise LookupError("no such video")
+        checks.validate_answers(self.check_cfg, answers)
+        self.checks.answer(v.path, answers)
+
+    def check_result(self, vid: str, platform: str, field: str, value: str | None,
+                     file: str | None = None, note: str | None = None) -> None:  # fmt: skip
+        v = self.video(vid)
+        if v is None:
+            raise LookupError("no such video")
+        checks.validate(self.check_cfg, platform, field, value)
+        if file not in (None, "orig", "dub"):
+            raise ValueError(f"file is orig or dub, not {file!r}")
+        self.checks.set_result(v.path, platform, field, value, file=file, note=note,
+                               account="page")  # fmt: skip
 
     # ------------------------------------------------------------------ files in <ws>/ui
     def _load(self, name: str, default: Any) -> Any:
@@ -157,7 +197,7 @@ class Library:
                 "to": self.settings["to"],
                 "auto_down": self.settings["auto_down"],
                 "languages": self.langs,
-                "videos": [library.as_dict(v, self.probe) for v in vs],
+                "videos": [self.video_row(v) for v in vs],
                 "folders": self.folders(),
                 "queue": [
                     {
@@ -438,6 +478,11 @@ def make_handler(lib: Library, port: int):
                 return self._json(200, {"app": "dub-ui"})
             if url.path == "/api/state":
                 return self._json(200, lib.state())
+            if m := re.fullmatch(r"/api/check/([0-9a-f]{12})", url.path):
+                try:
+                    return self._json(200, lib.check_detail(m.group(1)))
+                except LookupError as e:
+                    return self._json(404, {"error": str(e)})
             if m := re.fullmatch(r"/thumb/([0-9a-f]{12})\.jpg", url.path):
                 v = lib.video(m.group(1))
                 t = lib.probe.thumb(v) if v else None
@@ -523,6 +568,15 @@ def make_handler(lib: Library, port: int):
                 return {"queued": lib.submit(ids, str(body.get("to") or lib.settings["to"]))}
             if path == "/api/unqueue":
                 lib.unqueue(str(body["id"]))
+                return {"ok": True}
+            if path == "/api/check/answer":
+                lib.check_answer(str(body["id"]), dict(body.get("answers") or {}))
+                return {"ok": True}
+            if path == "/api/check/result":
+                value = body.get("value")
+                lib.check_result(str(body["id"]), str(body["platform"]), str(body["field"]),
+                                 None if value in (None, "") else str(value),
+                                 body.get("file"), body.get("note"))  # fmt: skip
                 return {"ok": True}
             if path == "/api/queue_order":
                 lib.reorder([str(i) for i in body.get("ids") or []])

@@ -51,7 +51,8 @@ def test_the_server_lists_its_tools():
     server = ms.build()
     names = {t.name for t in asyncio.run(server.list_tools())}
     assert names == {"setup_check", "status", "dub_start", "dub_progress", "job_report",
-                     "find_lines", "lesson_add", "pod_down", "billing"}  # fmt: skip
+                     "find_lines", "lesson_add", "pod_down", "billing", "check_report",
+                     "check_record", "check_answer"}  # fmt: skip
 
 
 def test_the_plugin_launcher_finds_the_checkout(tmp_path, monkeypatch):

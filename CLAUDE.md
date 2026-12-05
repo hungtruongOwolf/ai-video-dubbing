@@ -44,6 +44,7 @@ the milestones, each with what was measured.
 | `listening-kit` | the user should judge dubs by ear |
 | `pod-ops` | pod, volume, cost, running an experiment on the pod |
 | `setup` | a new machine or a new Runpod account |
+| `publish-check` | check a video before posting: platforms' own checks on secondary accounts (Claude in Chrome), recorded with `dub check` |
 
 ## Commands you will use
 
@@ -61,6 +62,8 @@ uv run dub mcp [--register | --install-desktop | --print-config]   # the MCP ser
 uv run dub ui [--folder DIR] [--shortcut]   # the owner's library page (127.0.0.1:8767): folders,
                                       # status per video, drag to dub; its queue starts `dub run`s
                                       # and runs `dub down` when empty (src/dub/ui/)
+uv run dub check VIDEO [--set youtube.copyright=clean --evidence "..."] [--answer voices=own]
+                                      # the checklist before posting (dub-workspace/checks.json)
 uv run dub up --candidates            # a pod with the candidate engines (status: candidate)
 ```
 

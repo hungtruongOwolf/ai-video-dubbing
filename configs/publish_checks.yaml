@@ -1,0 +1,148 @@
+# The checklist a video goes through before it is posted (dub.checks; `dub check`, the library
+# page's "Check" panel). Each rule: an id, the platform (or all), the risk layer, the title and
+# its Vietnamese for the page, the official page it comes from and the date that page was found
+# and its rule confirmed (from its text or the search excerpt quoting it). How each rule is
+# judged is code (dub/checks.py, one function per id); the results of the platforms' own
+# checks come from secondary accounts, read in the browser and recorded with `dub check --set`.
+#
+# Severity of an outcome: block (fix before posting), todo (a switch to turn on when posting),
+# reduced (fewer ads or less reach), ok, unknown (not checked yet), na (does not apply).
+# Not here yet, for want of an official page checked: Instagram's originality rule for
+# recommendations, TikTok's Content Check Lite page.
+
+checked: 2026-12-05
+
+platforms:
+  youtube: {name: YouTube, check_url: "https://studio.youtube.com"}
+  facebook: {name: Facebook, check_url: "https://business.facebook.com/latest/reels_composer"}
+  instagram: {name: Instagram, check_url: "https://www.instagram.com"}
+  tiktok: {name: TikTok, check_url: "https://www.tiktok.com/tiktokstudio/upload"}
+
+# What the platforms' own checks can say, per field (recorded with --set platform.field=value).
+results:
+  youtube:
+    copyright: [clean, claim_monetized, claim_blocked_some, claim_blocked_all]
+    ads: [clean, limited]
+  facebook:
+    copyright: [clean, match]
+  instagram:
+    copyright: [clean, match, muted, removed]
+  tiktok:
+    music: [clean, issue]
+    fyf: [clean, not_eligible]
+required: [youtube.copyright, facebook.copyright, instagram.copyright, tiktok.music]
+
+# What only the uploader knows (asked once per folder).
+questions:
+  voices: [own, others]            # whose voices the dub clones
+  footage: [own, licensed, others] # the picture and clips
+  music: [none_or_own, licensed, free_library, unknown]
+  promotional: ["no", "yes"]       # sponsor, product link, brand promotion
+  tiktok_account: [personal, business]
+  youtube_format: [long, short]
+
+rules:
+  - id: YT-CID
+    platform: youtube
+    layer: copyright
+    title: Content ID check (Studio Checks)
+    title_vi: Kiểm tra bản quyền Content ID (bước Checks)
+    source: https://support.google.com/youtube/answer/6013276
+  - id: YT-SHORTS-1MIN
+    platform: youtube
+    layer: copyright
+    title: A Short over one minute with any Content ID claim is blocked worldwide
+    title_vi: Short dài hơn 1 phút có claim thì bị chặn toàn cầu
+    source: https://support.google.com/youtube/answer/15424877
+  - id: YT-ADS
+    platform: youtube
+    layer: monetization
+    optional: true
+    title: Ad suitability (Checks, monetized channels only)
+    title_vi: Mức phù hợp quảng cáo (Checks, chỉ kênh đã bật kiếm tiền)
+    source: https://support.google.com/youtube/answer/6162278
+  - id: YT-REUSED
+    platform: youtube
+    layer: monetization
+    title: Reused content (judged on the whole channel, even with permission)
+    title_vi: Nội dung tái sử dụng (xét cả kênh, kể cả khi được phép)
+    source: https://support.google.com/youtube/answer/1311392
+  - id: YT-ALTERED
+    platform: youtube
+    layer: disclosure
+    title: Disclose realistic altered or synthetic content (someone else's cloned voice)
+    title_vi: Khai báo nội dung bị chỉnh sửa hoặc tổng hợp (giọng nhân bản của người khác)
+    source: https://support.google.com/youtube/answer/14328491
+  - id: FB-COPYRIGHT
+    platform: facebook
+    layer: copyright
+    title: Copyright check before posting a reel (Meta Business Suite)
+    title_vi: Kiểm tra bản quyền trước khi đăng reel (Meta Business Suite)
+    source: https://developers.facebook.com/docs/video-api/guides/reels-publishing
+  - id: FB-ORIGINAL
+    platform: facebook
+    layer: monetization
+    title: Unoriginal content (captions, speed, borders, watermarks are minor edits)
+    title_vi: Nội dung không nguyên bản (phụ đề, đổi tốc độ, viền, watermark là chỉnh sửa nhỏ)
+    source: https://creators.facebook.com/blog/combating-unoriginal-content
+  - id: FB-AI-LABEL
+    platform: facebook
+    layer: disclosure
+    title: AI label for realistic AI audio or video
+    title_vi: Gắn nhãn AI cho âm thanh hoặc video AI trông như thật
+    source: https://www.meta.com/help/artificial-intelligence/1783222608822690/
+  - id: IG-COPYRIGHT
+    platform: instagram
+    layer: copyright
+    title: Copyright check of the video (secondary account)
+    title_vi: Kiểm tra bản quyền của video (tài khoản phụ)
+    source: https://developers.facebook.com/docs/instagram-platform/instagram-api-with-facebook-login/copyright-detection
+  - id: IG-AI-LABEL
+    platform: instagram
+    layer: disclosure
+    title: AI label for realistic AI audio or video
+    title_vi: Gắn nhãn AI cho âm thanh hoặc video AI trông như thật
+    source: https://www.meta.com/help/artificial-intelligence/1783222608822690/
+  - id: TT-MUSIC
+    platform: tiktok
+    layer: copyright
+    title: Music copyright check on the posting page
+    title_vi: Kiểm tra bản quyền nhạc ở trang đăng
+    source: https://www.tiktok.com/legal/page/global/copyright-policy/en
+  - id: TT-FYF
+    platform: tiktok
+    layer: recommendation
+    optional: true
+    title: Eligibility for the For You feed (content check in TikTok Studio)
+    title_vi: Điều kiện lên For You (kiểm tra nội dung trong TikTok Studio)
+    source: https://www.tiktok.com/community-guidelines/en
+  - id: TT-CML
+    platform: tiktok
+    layer: copyright
+    title: Business accounts and promotional posts need Commercial Music Library or licensed music
+    title_vi: Tài khoản doanh nghiệp và bài quảng bá phải dùng Commercial Music Library hoặc nhạc có giấy phép thương mại
+    source: https://ads.tiktok.com/help/article?aid=10005905
+  - id: TT-AI-LABEL
+    platform: tiktok
+    layer: disclosure
+    title: Label realistic AI-generated content
+    title_vi: Gắn nhãn nội dung AI trông như thật
+    source: https://support.tiktok.com/en/using-tiktok/creating-videos/ai-generated-content
+  - id: FOOTAGE
+    platform: all
+    layer: copyright
+    title: Picture and clips are yours or licensed
+    title_vi: Hình và clip là của bạn hoặc có giấy phép
+    source: https://support.google.com/youtube/answer/6013276
+  - id: MUSIC
+    platform: all
+    layer: copyright
+    title: Background music is yours, licensed or from a free library
+    title_vi: Nhạc nền là của bạn, có giấy phép hoặc từ thư viện miễn phí
+    source: https://support.google.com/youtube/answer/6013276
+  - id: SPONSOR
+    platform: all
+    layer: disclosure
+    title: Disclose paid promotion (sponsor, product links)
+    title_vi: Khai báo quảng cáo trả phí (tài trợ, link sản phẩm)
+    source: https://support.google.com/youtube/answer/154235

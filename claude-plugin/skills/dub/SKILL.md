@@ -41,6 +41,15 @@ The GPU is rented on the user's Runpod account and the translation uses their Cl
 4. Re-render with `dub_start` on the same video (only what changed is redone), after saying
    the cost again.
 
+## Checking a video before posting
+
+The user runs each platform's own check (YouTube Studio's Checks, Meta's reel copyright check,
+TikTok's music check) on secondary accounts. With Claude in Chrome: upload there privately or
+as a draft (posting waits for the user's yes), read what the platform shows, and record it
+with `check_record(video, platform, field, value, file, account, evidence)`. The user's own
+answers (whose voices, footage, music...) go in with `check_answer`, only as they gave them.
+`check_report(video)` gives the verdict and what is still missing; never type passwords.
+
 ## Not here
 
 Changing the pipeline itself (timing, engines, measurements, the eval gate) is done in Claude

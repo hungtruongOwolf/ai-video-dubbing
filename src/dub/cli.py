@@ -259,6 +259,26 @@ def build_parser() -> argparse.ArgumentParser:
                     help="add a video folder (repeatable; the page can add them too)")  # fmt: skip
     ui.add_argument("--shortcut", action="store_true", help="make a desktop shortcut and exit")
 
+    ck = sub.add_parser(
+        "check",
+        help="the checklist before posting a video (configs/publish_checks.yaml)",
+        description="Without options: the report. --set records what a platform's own check "
+        "said (run on a secondary account), e.g. --set youtube.copyright=clean; --answer "
+        "records what only you know, for the whole folder, e.g. --answer voices=own.",
+    )
+    ck.add_argument("video", type=Path)
+    ck.add_argument("--set", action="append", default=[], metavar="PLATFORM.FIELD=VALUE")
+    ck.add_argument("--clear", action="append", default=[], metavar="PLATFORM.FIELD")
+    ck.add_argument("--answer", action="append", default=[], metavar="QUESTION=VALUE")
+    ck.add_argument("--platforms", default=None, help="where it will be posted: youtube,tiktok")
+    ck.add_argument("--file", choices=["orig", "dub"], default=None,
+                    help="which file the platform checked")  # fmt: skip
+    ck.add_argument("--account", default=None, help="the secondary account that ran the check")
+    ck.add_argument("--evidence", default=None, help="the platform's words, as read")
+    ck.add_argument("--note", default=None)
+    ck.add_argument("--json", action="store_true")
+    _common(ck)
+
     bl = sub.add_parser("billing", help="what the Runpod account spent, per day")
     bl.add_argument("--days", type=int, default=1)
 
@@ -767,6 +787,53 @@ def cmd_mcp(a) -> int:
     return 0
 
 
+def cmd_check(a) -> int:
+    from dub import checks
+    from dub.core.config import default_config_dir
+    from dub.ops.media import probe
+
+    cfg = checks.load_rules(a.config_dir or default_config_dir())
+    video = a.video.expanduser().resolve()
+    if not video.is_file():
+        print(f"error: {video} does not exist", file=sys.stderr)
+        return 2
+    store = checks.Store(a.workspace.resolve())
+
+    def pair(text: str) -> tuple[str, str]:
+        key, sep, value = text.partition("=")
+        if not sep:
+            raise ValueError(f"expected KEY=VALUE, got {text!r}")
+        return key.strip(), value.strip()
+
+    try:
+        answers = dict(pair(x) for x in a.answer)
+        if a.platforms is not None:
+            answers["platforms"] = [p.strip() for p in a.platforms.split(",") if p.strip()]
+        checks.validate_answers(cfg, answers)
+        sets = [(*k.split(".", 1), v) for k, v in map(pair, a.set)]
+        clears = [(*k.split(".", 1), None) for k in a.clear]
+        for platform, field, value in [*sets, *clears]:
+            checks.validate(cfg, platform, field, value)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    if answers:
+        store.answer(video, answers)
+    for platform, field, value in [*sets, *clears]:
+        store.set_result(video, platform, field, value, file=a.file, account=a.account,
+                         evidence=a.evidence, note=a.note)  # fmt: skip
+    try:
+        duration = float(probe(video)["format"]["duration"])
+    except Exception:  # noqa: BLE001 - the Shorts rule then says so
+        duration = None
+    rep = checks.report(cfg, store.answers(video), store.record(video), duration)
+    if a.json:
+        print(json.dumps(rep, ensure_ascii=False, indent=1))
+    else:
+        print(checks.text(rep, cfg))
+    return 0
+
+
 def cmd_ui(a) -> int:
     from dub.ui import server
 
@@ -1044,6 +1111,7 @@ def main(argv: list[str] | None = None) -> int:
         "billing": cmd_billing,
         "mcp": cmd_mcp,
         "ui": cmd_ui,
+        "check": cmd_check,
         "setup": cmd_setup,
         "demo": cmd_demo,
         "doctor": cmd_doctor,
