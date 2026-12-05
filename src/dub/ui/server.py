@@ -99,6 +99,7 @@ class Library:
         self._scanned = 0.0
         self.checks = checks.Store(self.ws)
         self.check_cfg = checks.load_rules(repo / "configs")
+        self.quit: Callable[[], None] | None = None  # set by serve(): stops the server
 
     # ------------------------------------------------------------------ checks before posting
     def check_report(self, v: Video) -> dict:
@@ -569,6 +570,11 @@ def make_handler(lib: Library, port: int):
             if path == "/api/unqueue":
                 lib.unqueue(str(body["id"]))
                 return {"ok": True}
+            if path == "/api/quit":
+                if lib.quit is None:
+                    raise LookupError("this server cannot be stopped from the page")
+                lib.quit()
+                return {"ok": True, "queue": len(lib.queue)}
             if path == "/api/check/answer":
                 lib.check_answer(str(body["id"]), dict(body.get("answers") or {}))
                 return {"ok": True}
@@ -638,6 +644,10 @@ def _ours(port: int) -> bool:
 def serve(*, port: int = PORT, open_browser: bool = True, roots: list[str] = ()) -> int:
     url = f"http://127.0.0.1:{port}/"
     lib = Library(mcp_server.workspace(), mcp_server.repo_root())
+    if sys.stdout is None:  # pythonw (the desktop shortcut): no console, the log goes to a file
+        log = open(lib.dir / "server.log", "a", encoding="utf-8", buffering=1)  # noqa: SIM115
+        sys.stdout = sys.stderr = log
+        print(f"\n[ui] {time.strftime('%Y-%m-%d %H:%M:%S')} started", flush=True)
     for r in roots:
         print(f"[ui] folder {lib.add_root(r)}", flush=True)
     try:
@@ -651,28 +661,32 @@ def serve(*, port: int = PORT, open_browser: bool = True, roots: list[str] = ())
         print(f"error: port {port} is taken (try --port)", file=sys.stderr)
         return 1
     httpd.daemon_threads = True
+    # the page's "stop" button: shutdown() waits for serve_forever, so from another thread
+    lib.quit = lambda: threading.Thread(target=httpd.shutdown, daemon=True).start()
     lib.start()  # after the port is ours: a second `dub ui` must not start dubs too
-    print(f"[ui] {url}  (keep this window open: it starts the queued dubs; Ctrl+C stops it, "
-          "a dub already started goes on)", flush=True)  # fmt: skip
+    print(f"[ui] {url}  (it starts the queued dubs while it runs; stop it from the page or with "
+          "Ctrl+C: a dub already started goes on)", flush=True)  # fmt: skip
     if open_browser and not os.environ.get("DUB_NO_BROWSER"):
         webbrowser.open(url)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
+    print("[ui] stopped", flush=True)
     return 0
 
 
 def make_shortcut(name: str = "Dub library") -> Path:
-    """A desktop shortcut that opens the page (`uv run --directory <repo> dub ui`)."""
-    import shutil
-
+    """A desktop shortcut that opens the page with no window: wscript.exe running launch.vbs,
+    which starts `python -m dub.cli ui` hidden (the owner closed the console of `uv run dub
+    ui`, and the page with it; the venv's pythonw.exe opened a terminal too)."""
     if sys.platform != "win32":
         raise OSError("the shortcut is made on Windows only")
-    uv = shutil.which("uv")
-    if not uv:
-        raise OSError("uv is not on PATH")
     repo = mcp_server.repo_root()
+    exe = Path(os.environ.get("WINDIR", r"C:\Windows")) / "System32" / "wscript.exe"
+    script = Path(__file__).with_name("launch.vbs")
+    if not (repo / ".venv" / "Scripts" / "python.exe").is_file():
+        raise OSError(f"no .venv in {repo}: run `uv sync` there first")
     # WScript.Shell writes a shortcut's paths in the ANSI code page: the owner's "Kiếm tiền"
     # became "Ki?m ti?n" and the shortcut pointed at no folder. It only makes the file here;
     # Shell.Application's link object (Unicode) then sets the paths. The script goes in as
@@ -682,13 +696,13 @@ def make_shortcut(name: str = "Dub library") -> Path:
         "$d=[Environment]::GetFolderPath('Desktop');"
         f'$f="$d\\{name}.lnk";'
         "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($f);"
-        f"$s.TargetPath='{uv}'; $s.Save();"
+        '$s.TargetPath="$env:WINDIR\\explorer.exe"; $s.Save();'
         "$sh=New-Object -ComObject Shell.Application;"
         f"$l=$sh.NameSpace($d).ParseName('{name}.lnk').GetLink;"
-        f"$l.Path='{uv}';"
-        f"$l.Arguments='run --directory \"{repo}\" dub ui';"
+        f"$l.Path='{exe}';"
+        f"$l.Arguments='\"{script}\"';"
         f"$l.WorkingDirectory='{repo}';"
-        "$l.ShowCommand=7;"
+        "$l.ShowCommand=1;"
         "$l.Description='Video dubbing library (dub ui)';"
         "$l.SetIconLocation('imageres.dll', 18);"
         "$l.Save(); Write-Output $f"

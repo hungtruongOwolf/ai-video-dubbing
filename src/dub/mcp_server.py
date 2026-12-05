@@ -58,7 +58,9 @@ def cli(*args: str, timeout: float = 900) -> tuple[int, str]:
     try:
         p = subprocess.run(cmd, cwd=repo_root(), env=env, capture_output=True, text=True,  # noqa: S603
                            encoding="utf-8", errors="replace", timeout=timeout,
-                           stdin=subprocess.DEVNULL)  # fmt: skip
+                           stdin=subprocess.DEVNULL,
+                           # no console window when the caller has none (Claude Desktop)
+                           creationflags=0x08000000 if os.name == "nt" else 0)  # fmt: skip
     except subprocess.TimeoutExpired:
         return 124, f"timed out after {timeout:.0f} s"
     out = (p.stdout + ("\n" + p.stderr if p.stderr.strip() else "")).strip()

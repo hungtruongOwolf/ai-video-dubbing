@@ -302,3 +302,11 @@ def test_the_check_panel_records_answers_and_results(page):
     # the answers belong to the folder: ep2 next to it has them too
     ep2 = next(v for v in page.lib.videos(0) if v.name == "ep2.mkv")
     assert page.lib.checks.answers(ep2.path) == {"voices": "own"}
+
+
+def test_the_page_can_stop_its_server(page):
+    assert req(page.port, "POST", "/api/quit", {})[0] == 404  # not started by serve()
+    stopped = []
+    page.lib.quit = lambda: stopped.append(True)
+    code, body, _ = req(page.port, "POST", "/api/quit", {})
+    assert code == 200 and stopped == [True] and json.loads(body)["queue"] == 0

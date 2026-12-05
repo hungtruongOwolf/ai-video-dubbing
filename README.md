@@ -97,8 +97,10 @@ confirmation shows each video's state.
 It stays light: one HTML file without libraries, the Python standard library's HTTP server,
 thumbnails made once with ffmpeg. Measured on the owner's laptop: 57-60 MB of memory, 0.08% of
 one core with no page open and 1% with a page polling every 3 s (21 ms a call); a hidden page
-polls every 20 s. Keep its window open while the queue runs (a dub already started finishes
-without it). `uv run dub ui --shortcut` puts a desktop icon that opens it.
+polls every 20 s. `uv run dub ui --shortcut` puts a desktop icon that opens it with no window
+at all (src/dub/ui/launch.vbs starts the server hidden); the server keeps running when the tab
+is closed, and the page's *Stop the page server* button ends it. The queue moves only while it
+runs; a dub already started finishes either way.
 
 ## Quick start (laptop, no GPU, no cost)
 

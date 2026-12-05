@@ -82,8 +82,10 @@ def start(ws_root: Path, repo_root: Path, video: str | list[str], to: str = "vi"
     cmd = [sys.executable, "-m", "dub.runs", str(log), *run.args]
     kw: dict = {"cwd": str(repo_root), "env": env, "stdin": subprocess.DEVNULL,
                 "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}  # fmt: skip
-    if os.name == "nt":  # no console, its own process group: closing the client does not kill it
-        kw["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    if os.name == "nt":
+        # its own process group, so closing the client does not kill it; a console of its own
+        # without a window (not DETACHED_PROCESS: then each ffmpeg it starts would open one)
+        kw["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
     else:
         kw["start_new_session"] = True
     run.pid = subprocess.Popen(cmd, **kw).pid  # noqa: S603 - our own CLI, arguments as a list

@@ -250,8 +250,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="a page on this computer: your video folders, what is dubbed, send the rest",
         description="Opens http://127.0.0.1:8767/: the videos of the folders you add, each "
         "marked dubbed / queued / being dubbed / failed; tick videos and send them to be dubbed "
-        "on the pod (two at a time). Keep the window open while the queue runs; when it is "
-        "empty the pod is stopped. --shortcut puts an icon on the desktop that opens it.",
+        "on the pod (two at a time). It starts the queued dubs while it runs (stop it from the "
+        "page); when the queue is empty the pod is stopped. --shortcut puts an icon on the "
+        "desktop that opens it with no console window.",
     )
     ui.add_argument("--port", type=int, default=8767)
     ui.add_argument("--no-browser", action="store_true", help="do not open the page")

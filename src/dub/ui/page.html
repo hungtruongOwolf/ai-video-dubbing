@@ -305,6 +305,8 @@
       <button id="rootPick" data-t="pick"></button>
     </div>
     <label class="check"><input type="checkbox" id="autoDown"> <span data-t="autoDown"></span></label>
+    <div class="acts" style="margin-top:12px"><button class="danger" id="quitBtn" data-t="quit"></button></div>
+    <p class="hint" data-t="quitHint"></p>
   </section>
 
   <section class="panel" id="podPanel" hidden>
@@ -444,7 +446,9 @@ const STR = {
     filesTitle: "Chép video vào thư mục nào?", filesHint: "Thả lên một thư mục. File gốc vẫn giữ nguyên chỗ cũ (đây là bản sao).",
     topFolder: "thư mục gốc", nVideos: "{n} video", copying: "Đang chép", copied: "Đã chép {n} video",
     notVideo: "Bỏ qua {n} file không phải video",
-    keepOpen: "Giữ cửa sổ dub ui mở để hàng chờ chạy tiếp. Nếu lỡ đóng, video đang lồng vẫn chạy xong; hàng chờ đi tiếp khi mở lại.",
+    keepOpen: "Trang chạy ngầm trên máy (không có cửa sổ): đóng tab không tắt nó. Tắt hẳn bằng nút Tắt máy chủ trang trong Thư mục video; mở lại bằng biểu tượng Dub library.",
+    quit: "Tắt máy chủ trang", quitSure: "Chắc chắn tắt?", quitDone: "Đã tắt. Mở lại bằng biểu tượng Dub library ngoài Desktop.",
+    quitHint: "Video đang lồng vẫn chạy xong; hàng chờ chỉ đi tiếp khi mở lại trang.",
     lostConn: "Mất kết nối với dub ui. Cửa sổ đó còn mở không?",
     podNote: "Pod", waitingDown: "Xong hàng chờ; sắp tắt pod.",
     stages: {1: "giải mã âm thanh", 2: "tách giọng, nhận dạng lời", 3: "tìm ai đang nói",
@@ -484,7 +488,9 @@ const STR = {
     filesTitle: "Copy the videos into which folder?", filesHint: "Drop them on a folder. The files stay where they are (this is a copy).",
     topFolder: "top folder", nVideos: "{n} videos", copying: "Copying", copied: "{n} videos copied",
     notVideo: "{n} files that are not videos left out",
-    keepOpen: "Keep the dub ui window open so the queue goes on. A dub already started finishes if it is closed; the queue resumes when it is opened again.",
+    keepOpen: "The page runs in the background (no window): closing the tab does not stop it. Stop it with Stop the page server under Video folders; open it again with the Dub library icon.",
+    quit: "Stop the page server", quitSure: "Stop it?", quitDone: "Stopped. Open it again with the Dub library icon on the desktop.",
+    quitHint: "A dub already started finishes; the queue goes on only when the page runs again.",
     lostConn: "Lost the connection to dub ui. Is its window still open?",
     podNote: "Pod", waitingDown: "Queue done; the pod is about to be stopped.",
     stages: {}, langs: {vi: "Vietnamese", en: "English", zh: "Chinese", ja: "Japanese",
@@ -708,9 +714,10 @@ function renderSel() {
 function render() { if (!S || dragging) return; renderHead(); renderTools(); renderBoard(); renderLib(); renderSel(); }
 
 // ------------------------------------------------------------------ polling: slower when hidden
-let failures = 0, pollTimer;
+let failures = 0, pollTimer, stopped = false;
 async function poll() {
   clearTimeout(pollTimer);
+  if (stopped) return;  // the server was stopped from this page
   try {
     const r = await fetch("/api/state", {cache: "no-store"});
     S = await r.json();
@@ -796,6 +803,16 @@ document.addEventListener("click", async (e) => {
 $("foldersBtn").addEventListener("click", () => {
   const p = $("foldersPanel"); p.hidden = !p.hidden;
   $("foldersBtn").setAttribute("aria-expanded", String(!p.hidden));
+});
+$("quitBtn").addEventListener("click", async () => {
+  const b = $("quitBtn");
+  if (!b.dataset.armed) {
+    b.dataset.armed = "1"; b.textContent = t("quitSure");
+    setTimeout(() => { delete b.dataset.armed; b.textContent = t("quit"); }, 4000);
+    return;
+  }
+  try { await api("/api/quit", {}); stopped = true; clearTimeout(pollTimer); toast(t("quitDone")); }
+  catch (err) { toast(err.message); }
 });
 $("autoDown").addEventListener("change", (e) => api("/api/settings", {auto_down: e.target.checked}).then(poll, (err) => toast(err.message)));
 $("to").addEventListener("change", (e) => { selected.clear(); api("/api/settings", {to: e.target.value}).then(poll, (err) => toast(err.message)); });
