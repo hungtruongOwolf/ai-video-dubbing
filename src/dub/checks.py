@@ -10,8 +10,9 @@ gives one outcome:
     reduced  fewer ads or less reach        ok       nothing found
     unknown  not checked yet                na       does not apply
 
-A video is *ok* when nothing blocks and every required platform check and every question has
-an answer; *fix* when something blocks; *partial* or *none* until then. The record lives in
+The answers are optional: a rule whose question has no answer is skipped. A video is *ok*
+when every required platform check has a result and nothing blocks; *fix* when something
+blocks; *partial* or *none* until then. The record lives in
 <workspace>/checks.json, shared by the library page, the CLI and the MCP server.
 """
 
@@ -162,6 +163,7 @@ class Facts:
 
 
 Outcome = tuple[str, str]
+SKIP: Outcome = ("na", "Chưa trả lời (không bắt buộc): bỏ qua")
 JUDGES: dict[str, Callable[[Facts], Outcome]] = {}
 
 
@@ -191,21 +193,25 @@ def _(f: Facts) -> Outcome:
 
 @judge("YT-SHORTS-1MIN")
 def _(f: Facts) -> Outcome:
-    if f.a("youtube_format") is None:
-        return "unknown", "Chưa chọn đăng video dài hay Shorts"
-    if f.a("youtube_format") != "short":
+    fmt = f.a("youtube_format")
+    if fmt == "long":
         return "na", "Đăng dạng video dài"
     if f.duration_s is None:
-        return "unknown", "Chưa đọc được độ dài video"
+        return ("na" if fmt is None else "unknown"), "Chưa đọc được độ dài video"
     s = f.duration_s
     length = f"{s:.0f} giây" if s < 120 else f"{s / 60:.0f} phút"
     if s <= 60:
         return "ok", f"Dài {length}, không quá 1 phút"
     c = f.r("youtube.copyright")
     if c is None:
+        if fmt is None:
+            return "na", f"Dài {length}: xem lại khi có kết quả Checks"
         return "unknown", f"Dài {length}: cần kết quả Checks"
     if c == "clean":
         return "ok", f"Dài {length} nhưng không có claim"
+    if fmt is None:
+        return "todo", (f"Dài {length} và có claim: đừng đăng dạng Shorts (Short dài hơn 1 phút "
+                        "có claim bị chặn toàn cầu)")  # fmt: skip
     return "block", f"Dài {length} và có claim: Short bị chặn toàn cầu, không kiếm tiền"
 
 
@@ -221,7 +227,7 @@ def _(f: Facts) -> Outcome:
 @judge("YT-REUSED")
 def _(f: Facts) -> Outcome:
     return {
-        None: ("unknown", "Chưa trả lời hình và clip là của ai"),
+        None: SKIP,
         "own": ("ok", "Hình và clip là của bạn"),
         "licensed": ("reduced", "Luật này áp dụng cả khi được phép: người xem phải thấy "
                                 "khác biệt đáng kể so với bản gốc"),
@@ -232,7 +238,8 @@ def _(f: Facts) -> Outcome:
 @judge("YT-ALTERED")
 def _(f: Facts) -> Outcome:
     return {
-        None: ("unknown", "Chưa trả lời giọng trong video là của ai"),
+        None: ("todo", "Nếu giọng trong video không phải của bạn: khi tải lên chọn Có ở mục "
+                       "Altered content"),
         "own": ("ok", "Nhân bản giọng của chính mình để lồng tiếng không cần khai báo"),
         "others": ("todo", "Khi tải lên: chọn Có ở mục nội dung bị chỉnh sửa hoặc tổng hợp "
                            "(Altered content)"),
@@ -250,7 +257,7 @@ def _(f: Facts) -> Outcome:
 @judge("FB-ORIGINAL")
 def _(f: Facts) -> Outcome:
     return {
-        None: ("unknown", "Chưa trả lời hình và clip là của ai"),
+        None: SKIP,
         "own": ("ok", "Nội dung của bạn"),
         "licensed": ("reduced", MINOR_EDITS),
         "others": ("reduced", MINOR_EDITS),
@@ -301,11 +308,11 @@ def _(f: Facts) -> Outcome:
 def _(f: Facts) -> Outcome:
     acct, promo = f.a("tiktok_account"), f.a("promotional")
     if acct is None or promo is None:
-        return "unknown", "Chưa trả lời loại tài khoản TikTok hoặc có quảng bá không"
+        return SKIP
     if acct != "business" and promo != "yes":
         return "na", "Tài khoản cá nhân, bài không quảng bá"
     return {
-        None: ("unknown", "Chưa trả lời nguồn nhạc nền"),
+        None: SKIP,
         "none_or_own": ("ok", "Không có nhạc của người khác"),
         "licensed": ("ok", "Nhạc có giấy phép (phải cho dùng thương mại trên TikTok)"),
         "free_library": ("unknown", "Xem giấy phép của thư viện có cho dùng thương mại trên "
@@ -318,7 +325,7 @@ def _(f: Facts) -> Outcome:
 @judge("FOOTAGE")
 def _(f: Facts) -> Outcome:
     return {
-        None: ("unknown", "Chưa trả lời hình và clip là của ai"),
+        None: SKIP,
         "own": ("ok", "Của bạn"),
         "licensed": ("ok", "Có giấy phép"),
         "others": ("block", "Hình hoặc clip của người khác cần giấy phép của chủ sở hữu"),
@@ -328,7 +335,7 @@ def _(f: Facts) -> Outcome:
 @judge("MUSIC")
 def _(f: Facts) -> Outcome:
     return {
-        None: ("unknown", "Chưa trả lời nguồn nhạc nền"),
+        None: SKIP,
         "none_or_own": ("ok", "Không có nhạc của người khác"),
         "licensed": ("ok", "Có giấy phép"),
         "free_library": ("ok", "Thư viện miễn phí bản quyền"),
@@ -340,7 +347,7 @@ def _(f: Facts) -> Outcome:
 @judge("SPONSOR")
 def _(f: Facts) -> Outcome:
     return {
-        None: ("unknown", "Chưa trả lời có tài trợ hay link sản phẩm không"),
+        None: SKIP,
         "no": ("ok", "Không có quảng cáo trả phí"),
         "yes": ("todo", "Khi đăng: bật nhãn quảng cáo trả phí hoặc nội dung thương hiệu trên "
                         "từng nền tảng"),
@@ -359,14 +366,13 @@ def report(cfg: dict, answers: dict, record: dict, duration_s: float | None) -> 
         status, why = JUDGES[r["id"]](facts)
         items.append({**r, "status": status, "why": why})
     count = {s: sum(1 for i in items if i["status"] == s) for s in SEVERITY}
-    open_items = [i for i in items if i["status"] == "unknown" and not i["optional"]]
     tools = [k for k in cfg["required"] if k.split(".")[0] in platforms]
-    recorded = [k for k in tools if k in results]
+    missing = [k for k in tools if k not in results]
     if count["block"]:
         verdict = "fix"
-    elif not open_items:
+    elif not missing:
         verdict = "ok"
-    elif not recorded and not answers.get("voices") and not answers.get("footage"):
+    elif len(missing) == len(tools):
         verdict = "none"
     else:
         verdict = "partial"
@@ -375,7 +381,7 @@ def report(cfg: dict, answers: dict, record: dict, duration_s: float | None) -> 
         "items": items,
         "count": count,
         "verdict": verdict,
-        "missing_tools": [k for k in tools if k not in results],
+        "missing_tools": missing,
         "results": results,
         "answers": answers,
     }

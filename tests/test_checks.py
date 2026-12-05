@@ -35,9 +35,18 @@ def verdict(answers, results, duration=600.0):
     return checks.report(CFG, answers, {"results": results}, duration)
 
 
+def test_the_platforms_checks_decide_without_any_answer():
+    assert verdict({}, {})["verdict"] == "none"
+    assert verdict({"voices": "own"}, {})["verdict"] == "none"  # answers alone check nothing
+    rep = verdict({}, ALL_CLEAN)
+    assert rep["verdict"] == "ok"
+    status = {i["id"]: i["status"] for i in rep["items"]}
+    assert status["FOOTAGE"] == status["MUSIC"] == status["TT-CML"] == "na"  # skipped
+    assert status["YT-ALTERED"] == "todo"  # "if the voices are not yours"
+
+
 def test_the_verdict_goes_from_none_to_partial_to_ok():
     assert verdict({}, {})["verdict"] == "none"
-    assert verdict({"voices": "own"}, {})["verdict"] == "partial"
     rep = verdict(ALL_ANSWERS, dict(list(ALL_CLEAN.items())[:2]))
     assert rep["verdict"] == "partial" and rep["missing_tools"] == CFG["required"][2:]
     rep = verdict(ALL_ANSWERS, ALL_CLEAN)
@@ -57,6 +66,9 @@ def test_a_short_over_a_minute_with_a_claim_blocks():
     assert (item["status"], rep["verdict"]) == ("block", "fix")
     assert verdict(short, claim, duration=59.0)["verdict"] == "ok"  # the claim only takes money
     assert verdict(ALL_ANSWERS, claim, duration=61.0)["verdict"] == "ok"  # a long video
+    rep = verdict({}, claim, duration=61.0)  # not said which: a warning, not a block
+    item = next(i for i in rep["items"] if i["id"] == "YT-SHORTS-1MIN")
+    assert (item["status"], rep["verdict"]) == ("todo", "ok")
 
 
 def test_only_the_chosen_platforms_count():

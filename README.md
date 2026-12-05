@@ -87,7 +87,7 @@ in folders (each subfolder, a series say, is a group):
 `configs/publish_checks.yaml` (17 rules for YouTube, Facebook, Instagram and TikTok, each with
 its official page and the date it was confirmed), judged from what the platforms' own checks
 said on your secondary accounts (YouTube Studio's Checks, Meta's reel copyright check,
-TikTok's music check...) and a few answers you give once per folder (whose voices, whose
+TikTok's music check...), plus optional answers you can give once per folder (whose voices, whose
 footage, the music, promotion). Claude reads the platforms' results in your browser (Claude
 in Chrome, skill `publish-check`) and records them with
 `uv run dub check VIDEO --set youtube.copyright=clean --evidence "..."`; you can also pick

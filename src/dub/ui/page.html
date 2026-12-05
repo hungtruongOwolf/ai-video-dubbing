@@ -248,6 +248,9 @@
   .verdict.v-partial, .verdict.v-none { color: var(--warn); }
   .dlg h3 { font-size: 11.5px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted);
             margin: 18px 0 8px; font-weight: 650; }
+  .dlg details summary { cursor: pointer; font-size: 11.5px; text-transform: uppercase;
+                         letter-spacing: .07em; color: var(--muted); margin: 18px 0 8px;
+                         font-weight: 650; }
   .qrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
   .qrow .l { min-width: 170px; color: var(--muted); font-size: 13px; }
   .opts { display: inline-flex; flex-wrap: wrap; gap: 4px; }
@@ -379,8 +382,8 @@
     <p class="verdict" id="ckVerdict"></p>
     <p class="hint" id="ckMissing"></p>
     <div class="acts" id="ckActs"></div>
-    <h3 id="ckQTitle"></h3>
-    <div id="ckQuestions"></div>
+    <div id="ckMain"></div>
+    <details id="ckMore"><summary id="ckQTitle"></summary><div id="ckQuestions"></div></details>
     <h3 id="ckPTitle"></h3>
     <div class="ckgrid" id="ckPlatforms"></div>
   </div>
@@ -995,12 +998,12 @@ $("podDown").addEventListener("click", async () => {
 // ------------------------------------------------------------------ checks before posting
 const CKS = {
   vi: {
-    none: "Kiểm tra trước khi đăng", partial: "Kiểm dở · còn {n} mục", fix: "Phải xử lý {n} mục",
+    none: "Kiểm tra trước khi đăng", partial: "Kiểm dở · còn {n} nền tảng", fix: "Phải xử lý {n} mục",
     ok: "Kiểm tra: ổn", okTodo: "Kiểm tra: ổn · {n} việc khi đăng",
-    vNone: "Chưa kiểm tra", vPartial: "Kiểm dở: còn {n} mục chưa có kết quả", vFix: "Phải xử lý {n} mục trước khi đăng",
+    vNone: "Chưa kiểm tra", vPartial: "Kiểm dở: còn thiếu kết quả của {n} nền tảng", vFix: "Phải xử lý {n} mục trước khi đăng",
     vOk: "Ổn trên các nền tảng đã chọn", vOkTodo: "Ổn trên các nền tảng đã chọn · {n} việc phải làm khi đăng",
     missing: "Còn thiếu kết quả kiểm tra của nền tảng: {list}",
-    questions: "Thông tin đăng (dùng chung cho cả thư mục)", platformsTitle: "Kết quả theo nền tảng",
+    questions: "Thông tin thêm (không bắt buộc, dùng chung cho cả thư mục)", platformsTitle: "Kết quả theo nền tảng",
     postOn: "Đăng lên", file: "File đã đem kiểm", orig: "Bản gốc", dub: "Bản lồng",
     showOrig: "Mở thư mục bản gốc", showDub: "Mở thư mục bản lồng", copyAsk: "Chép lệnh nhờ Claude kiểm tra",
     copied: "Đã chép. Dán vào Claude (Claude Code hoặc Claude Desktop có Claude in Chrome).",
@@ -1020,12 +1023,12 @@ const CKS = {
         business: "Doanh nghiệp", long: "Video dài", short: "Shorts"},
   },
   en: {
-    none: "Check before posting", partial: "Partly checked · {n} open", fix: "{n} to fix",
+    none: "Check before posting", partial: "Partly checked · {n} platforms left", fix: "{n} to fix",
     ok: "Checked: ok", okTodo: "Checked: ok · {n} to do when posting",
-    vNone: "Not checked", vPartial: "Partly checked: {n} items without a result", vFix: "{n} items to fix before posting",
+    vNone: "Not checked", vPartial: "Partly checked: {n} platforms without a result", vFix: "{n} items to fix before posting",
     vOk: "OK on the chosen platforms", vOkTodo: "OK on the chosen platforms · {n} things to do when posting",
     missing: "Platform checks still missing: {list}",
-    questions: "About the video (shared by the whole folder)", platformsTitle: "Per platform",
+    questions: "More about the video (optional, shared by the whole folder)", platformsTitle: "Per platform",
     postOn: "Post on", file: "File that was checked", orig: "Original", dub: "Dub",
     showOrig: "Show the original", showDub: "Show the dub", copyAsk: "Copy a request for Claude",
     copied: "Copied. Paste it to Claude (Claude Code or Claude Desktop with Claude in Chrome).",
@@ -1055,7 +1058,7 @@ function ck_t(key, vars) {
 function ckLabel(c) {
   if (!c) return CK.none;
   if (c.verdict === "fix") return ck_t("fix", {n: c.block});
-  if (c.verdict === "partial") return ck_t("partial", {n: c.unknown});
+  if (c.verdict === "partial") return ck_t("partial", {n: c.missing_tools.length});
   if (c.verdict === "ok") return c.todo ? ck_t("okTodo", {n: c.todo}) : CK.ok;
   return CK.none;
 }
@@ -1075,7 +1078,7 @@ function renderCheck() {
   const {video: v, report: rep, options: o} = ck.data;
   const c = rep.count;
   $("ckTitle").textContent = v.name;
-  const vt = {none: CK.vNone, partial: ck_t("vPartial", {n: c.unknown}), fix: ck_t("vFix", {n: c.block}),
+  const vt = {none: CK.vNone, partial: ck_t("vPartial", {n: rep.missing_tools.length}), fix: ck_t("vFix", {n: c.block}),
               ok: c.todo ? ck_t("vOkTodo", {n: c.todo}) : CK.vOk}[rep.verdict];
   $("ckVerdict").textContent = vt;
   $("ckVerdict").className = "verdict v-" + rep.verdict;
@@ -1086,16 +1089,18 @@ function renderCheck() {
   // the questions, answered for the folder
   const ans = rep.answers || {};
   const chosen = rep.platforms;
-  let q = `<div class="qrow"><span class="l">${CK.postOn}</span><span class="opts">` +
+  let main = `<div class="qrow"><span class="l">${CK.postOn}</span><span class="opts">` +
     Object.entries(o.platforms).map(([p, m]) => `<button data-plat="${p}" aria-pressed="${chosen.includes(p)}">${esc(m.name)}</button>`).join("") + "</span></div>";
+  let q = "";
   for (const [key, vals] of Object.entries(o.questions)) {
     q += `<div class="qrow"><span class="l">${esc(CK.q[key] || key)}</span><span class="opts">` +
       vals.map((val) => `<button data-q="${key}" data-v="${val}" aria-pressed="${ans[key] === val}">${esc(CK.a[val] || val)}</button>`).join("") +
       "</span></div>";
   }
-  q += `<div class="qrow"><span class="l">${CK.file}</span><span class="opts">` +
+  main += `<div class="qrow"><span class="l">${CK.file}</span><span class="opts">` +
     ["orig", "dub"].map((f) => `<button data-file="${f}" aria-pressed="${ck.file === f}"${f === "dub" && !v.output ? " disabled" : ""}>${CK[f]}</button>`).join("") +
     "</span></div>";
+  $("ckMain").innerHTML = main;
   $("ckQTitle").textContent = CK.questions;
   $("ckQuestions").innerHTML = q;
   // one card per platform, then the rules for all of them

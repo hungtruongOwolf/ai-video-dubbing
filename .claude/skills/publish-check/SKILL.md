@@ -10,10 +10,11 @@ is ok everywhere gets dubbed and posted on the main channel. The checklist is
 `configs/publish_checks.yaml` (rules with their official page and date); the record is
 `dub-workspace/checks.json`; the library page (`uv run dub ui`) shows it per video.
 
-1. **What is missing**: `uv run dub check "VIDEO"` prints the verdict, the platform checks
-   still to record, and the questions without an answer. The questions (whose voices, whose
-   footage, the music, promotion, TikTok account type, YouTube long or Shorts) are the
-   owner's: ask them, record with `--answer key=value` (or the page). Never guess them.
+1. **What is missing**: `uv run dub check "VIDEO"` prints the verdict and the platform checks
+   still to record. The verdict rests on the platforms' own checks only. The questions (whose
+   voices, footage, music, promotion, TikTok account type, YouTube long or Shorts) are
+   optional: the owner prefers to let the platforms judge, so do not ask them; record one
+   (`--answer key=value`) only when the owner gives it, never a guess.
 2. **The browser**: Claude in Chrome (load its tools in one ToolSearch call, then
    `tabs_context_mcp`, then a new tab). The owner signs in to the secondary accounts; never
    type a password or a code. Which file: the original before dubbing (`--file orig`), the
